@@ -18,6 +18,7 @@ A few tries, one good photo. Take 2–3 shots of a group, then borrow the best e
 
 - This is an early version. Swaps work best when heads barely move between shots.
 - Scores for smiles and eye contact are estimates.
+- Suggestions skip a swap unless it gains enough to outweigh the risk of a visible join (the head moved, the shot is blurrier, or the light changed).
 - You need to be online for the face detector to load.
 
 ## Credits
