@@ -1,0 +1,759 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- The page may only contact the two hosts that serve the face detector. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net blob:; connect-src https://cdn.jsdelivr.net https://storage.googleapis.com blob: data:; style-src 'unsafe-inline'; img-src blob: data:; worker-src blob:">
+<title>One Good Photo</title>
+<style>
+:root{--font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;
+--ink:#1d2433;--soft:#5b6475;--line:rgb(29 36 51/.12);--bg:#f5f6f8;--accent:#2457d6;--tint:#edf2fd;
+--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--r-lg:16px;--r-md:12px;--r-sm:8px;
+--lift:0 1px 2px rgb(29 36 51/.08),0 2px 6px rgb(29 36 51/.05);
+--lift-2:0 2px 4px rgb(29 36 51/.08),0 8px 20px rgb(29 36 51/.10)}
+*{box-sizing:border-box}
+body{font:400 15px/1.5 var(--font);color:var(--ink);background:var(--bg);max-width:1100px;margin:0 auto;padding:var(--s5) var(--s4);
+-webkit-font-smoothing:antialiased;font-synthesis:none;text-wrap:pretty}
+h1,h2{text-wrap:balance;line-height:1.25;font-weight:600}h1{font-size:28px;margin:0 0 var(--s4)}h2{font-size:18px;display:inline;margin:0}
+p,ol{margin:var(--s2) 0}a{text-underline-offset:3px}
+body>details{background:#fff;border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--lift);padding:var(--s3) var(--s4);margin:0 0 var(--s4)}
+[hidden]{display:none!important}summary{cursor:pointer;padding:var(--s1) 0}
+.muted,#status,figcaption{font-size:13px;color:var(--soft)}
+button,input::file-selector-button{font:500 14px/20px var(--font);vertical-align:middle;color:var(--ink);background:#fff;border:1px solid var(--line);
+border-radius:var(--r-sm);padding:3px 10px;box-shadow:var(--lift);cursor:pointer}
+button:hover,input::file-selector-button:hover{background:var(--tint)}
+input::file-selector-button{margin-right:var(--s3)}
+button:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid rgb(36 87 214/.45);outline-offset:2px}
+button:disabled{opacity:.4;cursor:default}
+button.on{background:var(--tint);border-color:var(--accent);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}button.primary:hover{background:#1c47b3}
+input[type=range]{accent-color:var(--accent);vertical-align:middle;margin-left:var(--s2)}
+.toolbar{display:flex;align-items:center;gap:var(--s2);flex-wrap:nowrap;overflow-x:auto;padding:var(--s1);margin:var(--s2) 0 var(--s3)}
+.toolbar button{white-space:nowrap;flex:none}.divider{flex:none;width:1px;height:28px;background:rgb(29 36 51/.25);margin:0 var(--s1)}
+#bases{display:inline-flex;gap:var(--s2);flex-wrap:wrap;margin-left:var(--s2)}
+#view{display:block;max-width:100%;margin:var(--s3) 0;border-radius:var(--r-sm);cursor:pointer}
+#mix{display:flex;gap:var(--s4);flex-wrap:wrap;margin:var(--s3) 0}#mix figure{margin:0}
+#mix canvas{display:block;width:360px;max-width:100%;border-radius:var(--r-md)}#mix figcaption{margin-top:var(--s2);color:var(--ink)}
+.key{margin:var(--s1) 0}.dot{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:var(--s2);vertical-align:-1px}
+#strip{display:flex;gap:var(--s3);flex-wrap:wrap;margin-bottom:var(--s3)}
+.opt{background:#fff;border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s1);box-shadow:var(--lift);cursor:pointer;text-align:center;font-size:13px}
+.opt.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}.opt canvas{display:block;width:230px;border-radius:var(--s2)}
+.tag{border-top:4px solid;padding-top:var(--s1);margin-top:var(--s1)}.warn{color:#9a4a00}
+#suggest{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:var(--s3);margin:var(--s3) 0 var(--s2);align-items:flex-start}
+.card{background:#fff;border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s2);min-width:0;font-size:13px;box-shadow:var(--lift);cursor:pointer}
+.card:hover{box-shadow:var(--lift-2)}.card.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.group{display:block;width:100%;aspect-ratio:2/1;background:#e9ebf0;border-radius:var(--s1);margin:var(--s2) 0}
+.score{display:flex;justify-content:space-between;align-items:center;gap:var(--s2);font-size:18px;font-weight:600}
+.score button{display:inline-flex;padding:var(--s2)}
+.score,table,#score,.card,.opt{font-variant-numeric:tabular-nums}
+#score{background:var(--tint);border-radius:var(--r-sm);padding:var(--s2) var(--s3);margin:var(--s3) 0}#score .score{display:inline}
+table{border-collapse:collapse;font-size:13px;width:100%;margin-top:var(--s2)}
+th,td{text-align:left;vertical-align:top;padding:var(--s1) var(--s2);border-bottom:1px solid var(--line)}
+th{font-weight:600;color:var(--soft)}td.num,th.num{text-align:right}td div{white-space:nowrap}
+.views{display:flex;gap:var(--s2);flex-wrap:wrap}
+@media (max-width:600px){.toolbar{flex-wrap:wrap}.divider{display:none}.opt canvas{width:90px}.opt{width:100px}}
+h3{font-size:15px;font-weight:600;margin:var(--s5) 0 var(--s1);border-top:1px solid var(--line);padding-top:var(--s3)}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}#bases{margin-left:0}
+.stage{display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:var(--s4);align-items:start}.stage #view{margin:0;width:100%}
+#score{margin:0;font-size:13px;padding:var(--s3)}#score .big{font-size:28px;font-weight:600;line-height:1.25}#score small{font-size:15px;color:var(--soft)}
+@media (max-width:800px){.stage{grid-template-columns:1fr}}
+.tagline{color:var(--soft);margin:calc(-1 * var(--s3)) 0 var(--s4)}footer{text-align:center;font-size:13px;color:var(--soft);padding:var(--s4) 0}
+</style></head><body>
+<h1>One Good Photo</h1>
+<p class="tagline">A few tries, one good photo. Your photos never leave your device.</p>
+<details open><summary><h2>How it works</h2></summary>
+<ol>
+<li>Choose 2–3 photos of the same group, taken seconds apart.</li>
+<li>Pick one of the suggested mixes.</li>
+<li>Make your own swaps if you like, then download your mix.</li>
+</ol>
+<p class="muted">Your photos stay in this browser tab. The internet is used only to download the face detector.</p></details>
+
+<details open><summary><h2>1. Your photos</h2></summary>
+<label>Choose 2–3 photos: <input id="files" type="file" accept="image/*" multiple></label>
+<p id="status" role="status"></p></details>
+
+<details id="suggestions" hidden open><summary><h2>2. Suggested mixes</h2></summary>
+<p class="muted">Click a mix to open it below, where you can swap more features. Scores (out of 100) measure smiles and eye contact.</p><div id="suggest"></div></details>
+
+<details id="controls" hidden open><summary><h2>3. Make your own mix</h2></summary>
+<p class="muted">A <b>swap</b> borrows a face or feature from another of your photos. Your <b>mix</b> is the finished picture with all its swaps.</p>
+
+<h3>Step 1: Select a base photo</h3>
+<p class="muted">Heads, bodies and background come from this one.</p>
+<p class="row" id="bases"></p>
+
+<h3>Step 2: Click a face to swap its features</h3>
+<p class="row"><span>Toggles:</span><button id="boxes" class="on">Boxes &amp; labels</button><button id="orig">Hold to see original</button><button id="croptool" aria-pressed="false">Crop</button></p>
+<p class="row" id="croprow" hidden><span>Crop shape:</span><button data-shape="free">Free</button><button data-shape="1">Square</button><button data-shape="0.8">4:5 portrait</button><button data-shape="0.5625">9:16 story</button><button id="nocrop">Remove crop</button><button id="cropdone" class="primary">Done</button></p>
+<p class="muted" id="cropnote" role="status" hidden></p>
+<div class="stage"><canvas id="view"></canvas><aside id="score"></aside></div>
+
+<h3>Step 3: Select a facial feature to swap</h3>
+<p class="muted" id="hint">Click a face in the photo above first.</p>
+<div id="mix"></div><p id="softrow" hidden><label>Edge softness, <span id="softwho"></span> <input id="soft" type="range" min="1" max="12" value="5"></label></p>
+<div id="detail"></div><div id="strip"></div>
+
+<h3>Step 4: Download your mix</h3>
+<p><button id="save" class="primary">Download mix</button></p></details>
+<footer>by Fivebarn Studio</footer>
+<script type="module">
+const CDN='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const MODEL='https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+const OVAL=[10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109];
+// points that barely move with expression: eye corners, nose bridge, forehead, temples
+// Inner face only: hairline, jaw and ears always stay from the base photo.
+const BROW=[70,63,105,66,107,9,336,296,334,293,300];
+const SIDE=[383,372,345,352,376,411,432,422];
+const CHIN=[424,418,421,200,201,194,204];
+const SIDE2=[202,212,187,147,123,116,143,156];
+const INNER=[...BROW,...SIDE,...CHIN,...SIDE2];
+const ANCHOR=[33,133,362,263,6,197,1,98,327];
+// Smaller patches: outline points, plus the points used to line the patch up.
+const PARTS={
+  eyes:[{ring:[70,63,105,66,107,55,193,245,128,121,120,119,118,117,111,35,124,46],fit:[33,133]},
+        {ring:[300,293,334,296,336,285,417,465,357,350,349,348,347,346,340,265,353,276],fit:[362,263]}],
+  nose:[{ring:[168,122,196,174,198,49,64,98,97,2,326,327,294,279,420,399,419,351],fit:[6,197,1,98,327]}],
+  mouth:[{ring:[164,167,165,92,186,57,43,106,182,83,18,313,406,335,273,287,410,322,391,393],fit:null,pin:2}]
+};
+const NAMES={face:'Inner face',mouth:'Mouth',eyes:'Eyes',nose:'Nose'};
+const STABLE=[33,133,362,263,6,168,197,1,10,234,454,127,356];
+const $=id=>document.getElementById(id);
+const status=t=>$('status').textContent=t;
+const mk=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
+const tick=()=>new Promise(r=>setTimeout(r));
+let edgeSoft=5;const softness_=new WeakMap();
+let photos=[],base=0,faces=[],choice={},selected=null,mode='face',showBoxes=true,peek=false,result=null,landmarker=null;
+
+async function detector(){
+  if(window.__detector) return window.__detector;
+  if(!landmarker){
+    status('Downloading face detector…');
+    const v=await import(CDN+'/vision_bundle.mjs');
+    const fs=await v.FilesetResolver.forVisionTasks(CDN+'/wasm');
+    landmarker=await v.FaceLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:MODEL},
+      runningMode:'IMAGE',numFaces:10,outputFaceBlendshapes:true,outputFacialTransformationMatrixes:true,minFaceDetectionConfidence:0.4});
+  }
+  return canvas=>{const r=landmarker.detect(canvas);return r.faceLandmarks.map((l,i)=>({
+    pts:l.map(p=>[p.x*canvas.width,p.y*canvas.height]),
+    dir:r.facialTransformationMatrixes?.[i]?.data.slice(8,11),
+    blend:Object.fromEntries((r.faceBlendshapes?.[i]?.categories||[]).map(c=>[c.categoryName,c.score]))}))};
+}
+function describe(pts,blend,dir){
+  const xs=OVAL.map(i=>pts[i][0]),ys=OVAL.map(i=>pts[i][1]);
+  const x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y;
+  return {pts,blend,dir,x,y,w,h,cx:x+w/2,cy:y+h/2};
+}
+function runOn(det,img,sx,sy,sw,sh){
+  const k=Math.min(2,640/Math.max(sw,sh)),c=mk(Math.round(sw*k),Math.round(sh*k));
+  c.getContext('2d').drawImage(img,sx,sy,sw,sh,0,0,c.width,c.height);
+  return det(c).map(f=>describe(f.pts.map(p=>[p[0]*sw/c.width+sx,p[1]*sh/c.height+sy]),f.blend,f.dir));
+}
+// The detector misses small faces in a wide shot, so also scan overlapping sections.
+async function findFaces(det,img){
+  const W=img.width,H=img.height,L=Math.max(W,H),found=[];
+  for(const n of [1,2,3,4]){
+    const s=L/n,tw=Math.min(s,W),th=Math.min(s,H);
+    const starts=(len,t)=>{const k=Math.max(1,Math.ceil((len-t)/(t/2))+1);return Array.from({length:k},(_,i)=>k>1?i*(len-t)/(k-1):0)};
+    for(const y of starts(H,th)) for(const x of starts(W,tw)){
+      for(const f of runOn(det,img,x,y,tw,th)){
+        const m=f.w*0.05;
+        const cut=(f.x<x+m&&x>0)||(f.y<y+m&&y>0)||(f.x+f.w>x+tw-m&&x+tw<W-1)||(f.y+f.h>y+th-m&&y+th<H-1);
+        if(!cut) found.push({...f,q:f.w/tw});
+      }
+      await tick();
+    }
+  }
+  found.sort((a,b)=>b.q-a.q);
+  const keep=[];
+  for(const f of found) if(!keep.some(k=>Math.hypot(k.cx-f.cx,k.cy-f.cy)<0.6*Math.max(k.w,f.w))) keep.push(f);
+  // second pass on a close crop for accurate landmarks
+  return keep.map(f=>{
+    const s=Math.max(f.w,f.h)*2,x=Math.max(0,f.cx-s/2),y=Math.max(0,f.cy-s/2);
+    const r=runOn(det,img,x,y,Math.min(s,W-x),Math.min(s,H-y))
+      .sort((a,b)=>Math.hypot(a.cx-f.cx,a.cy-f.cy)-Math.hypot(b.cx-f.cx,b.cy-f.cy))[0];
+    return r&&Math.hypot(r.cx-f.cx,r.cy-f.cy)<f.w*0.5?r:f;
+  }).sort((a,b)=>a.cx-b.cx);
+}
+// Pair each base face with the same person in another photo, allowing for camera shift.
+function match(bf,of){
+  const med=a=>a.length?[...a].sort((p,q)=>p-q)[a.length>>1]:0;
+  const near=bf.map(b=>of.reduce((m,o)=>!m||Math.hypot(o.cx-b.cx,o.cy-b.cy)<Math.hypot(m.cx-b.cx,m.cy-b.cy)?o:m,null));
+  const dx=med(near.map((o,i)=>o?o.cx-bf[i].cx:0)),dy=med(near.map((o,i)=>o?o.cy-bf[i].cy:0));
+  const pairs=[];
+  bf.forEach((b,i)=>of.forEach((o,j)=>{const d=Math.hypot(o.cx-dx-b.cx,o.cy-dy-b.cy)/b.w;if(d<1.2)pairs.push([d,i,j])}));
+  pairs.sort((a,b)=>a[0]-b[0]);
+  const out=Array(bf.length).fill(null),used=new Set();
+  for(const [,i,j] of pairs) if(!out[i]&&!used.has(j)){out[i]=of[j];used.add(j)}
+  return out;
+}
+// Least-squares rotate + scale + move that carries source points onto base points.
+function similarity(src,dst){
+  const n=src.length,mean=p=>p.reduce((s,q)=>[s[0]+q[0]/n,s[1]+q[1]/n],[0,0]);
+  const ms=mean(src),md=mean(dst);let a=0,b=0,d=0;
+  for(let i=0;i<n;i++){const x=src[i][0]-ms[0],y=src[i][1]-ms[1],u=dst[i][0]-md[0],v=dst[i][1]-md[1];a+=x*u+y*v;b+=x*v-y*u;d+=x*x+y*y}
+  a/=d;b/=d;
+  const tx=md[0]-a*ms[0]+b*ms[1],ty=md[1]-b*ms[0]-a*ms[1];
+  return {a,b,tx,ty,map:p=>[a*p[0]-b*p[1]+tx,b*p[0]+a*p[1]+ty]};
+}
+function alignment(bf,sf){
+  const T=similarity(STABLE.map(i=>sf.pts[i]),STABLE.map(i=>bf.pts[i]));
+  const eye=Math.hypot(bf.pts[33][0]-bf.pts[263][0],bf.pts[33][1]-bf.pts[263][1]);
+  const err=Math.sqrt(STABLE.reduce((s,i)=>{const p=T.map(sf.pts[i]);return s+(p[0]-bf.pts[i][0])**2+(p[1]-bf.pts[i][1])**2},0)/STABLE.length)/eye;
+  return {T,err};
+}
+// Degrees between the directions two heads are facing.
+function turn(a,b){
+  if(!a.dir||!b.dir)return 0;
+  const n=v=>Math.hypot(...v),dot=a.dir[0]*b.dir[0]+a.dir[1]*b.dir[1]+a.dir[2]*b.dir[2];
+  return Math.acos(Math.max(-1,Math.min(1,dot/n(a.dir)/n(b.dir))))*180/Math.PI;
+}
+// Smooth bend (thin-plate spline) that sends each "from" point to its "to" point.
+function spline(from,to){
+  const n=from.length,N=n+3,U=(p,q)=>{const r=(p[0]-q[0])**2+(p[1]-q[1])**2;return r?r*Math.log(r):0};
+  const A=Array.from({length:N},()=>new Float64Array(N+2));
+  for(let i=0;i<n;i++){
+    for(let j=0;j<n;j++)A[i][j]=U(from[i],from[j]);
+    A[i][i]+=0.001;
+    [1,from[i][0],from[i][1]].forEach((v,k)=>{A[i][n+k]=v;A[n+k][i]=v});
+    A[i][N]=to[i][0];A[i][N+1]=to[i][1];
+  }
+  for(let c=0;c<N;c++){
+    let m=c;for(let r=c+1;r<N;r++)if(Math.abs(A[r][c])>Math.abs(A[m][c]))m=r;
+    [A[c],A[m]]=[A[m],A[c]];
+    for(let r=0;r<N;r++){if(r===c)continue;const f=A[r][c]/A[c][c];if(f)for(let k=c;k<N+2;k++)A[r][k]-=f*A[c][k]}
+  }
+  return p=>[0,1].map(d=>{let v=A[n][N+d]/A[n][n]+A[n+1][N+d]/A[n+1][n+1]*p[0]+A[n+2][N+d]/A[n+2][n+2]*p[1];
+    for(let i=0;i<n;i++)v+=A[i][N+d]/A[i][i]*U(p,from[i]);return v});
+}
+function hull(p){
+  p=[...p].sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  const cr=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+  const half=q=>{const h=[];for(const v of q){while(h.length>1&&cr(h[h.length-2],h[h.length-1],v)<=0)h.pop();h.push(v)}h.pop();return h};
+  return half(p).concat(half([...p].reverse()));
+}
+function boxBlur(m,w,h,r){
+  const t=new Float32Array(w*h),o=new Float32Array(w*h),n=2*r+1;
+  for(let y=0;y<h;y++){let s=0;const at=x=>m[y*w+Math.min(w-1,Math.max(0,x))];
+    for(let x=-r;x<=r;x++)s+=at(x);for(let x=0;x<w;x++){t[y*w+x]=s/n;s+=at(x+r+1)-at(x-r)}}
+  for(let x=0;x<w;x++){let s=0;const at=y=>t[Math.min(h-1,Math.max(0,y))*w+x];
+    for(let y=-r;y<=r;y++)s+=at(y);for(let y=0;y<h;y++){o[y*w+x]=s/n;s+=at(y+r+1)-at(y-r)}}
+  return o;
+}
+function swapFace(outCtx,srcImg,bf,sf){
+  const {T}=alignment(bf,sf);
+  // Where each control point should land in the base photo.
+  const dx=bf.pts[152][0]-bf.pts[10][0],dy=bf.pts[152][1]-bf.pts[10][1],len=Math.hypot(dx,dy),down=[dx/len,dy/len];
+  const target=i=>{
+    let p=bf.pts[i];
+    if(CHIN.includes(i)){const q=T.map(sf.pts[i]); // let the jaw drop for an open mouth
+      if((q[0]-p[0])*down[0]+(q[1]-p[1])*down[1]>0)p=q}
+    if(BROW.includes(i))p=[p[0]-down[0]*bf.w*0.05,p[1]-down[1]*bf.w*0.05];
+    return p;
+  };
+  const source=i=>{
+    const p=sf.pts[i];if(!BROW.includes(i))return p;
+    const ex=sf.pts[152][0]-sf.pts[10][0],ey=sf.pts[152][1]-sf.pts[10][1],l=Math.hypot(ex,ey);
+    return [p[0]-ex/l*sf.w*0.05,p[1]-ey/l*sf.w*0.05];
+  };
+  const ids=[...INNER,...ANCHOR],poly=INNER.map(target);
+  const norm=p=>[(p[0]-bf.cx)/bf.w,(p[1]-bf.cy)/bf.w];
+  const warp=spline(ids.map(i=>norm(target(i))),ids.map(source));
+  paste(outCtx,srcImg,poly,p=>warp(norm(p)),bf.w,1.0);
+}
+function swapPart(outCtx,srcImg,bf,sf,part,under){
+  const head=alignment(bf,sf).T;
+  for(const {ring,fit,pin} of PARTS[part]){
+    let fwd=fit?similarity(fit.map(i=>sf.pts[i]),fit.map(i=>bf.pts[i])).map:head.map;
+    if(pin!==undefined){ // keep the mouth at the same place under the nose
+      const q=head.map(sf.pts[pin]),dx=bf.pts[pin][0]-q[0],dy=bf.pts[pin][1]-q[1];
+      fwd=p=>{const r=head.map(p);return [r[0]+dx,r[1]+dy]};
+    }
+    const sample=[[0,0],[100,0]],moved=sample.map(fwd),back=similarity(moved,sample).map;
+    let pts=ring.map(i=>bf.pts[i]).concat(ring.map(i=>fwd(sf.pts[i])));
+    // also cover where an inner-face swap underneath put this feature
+    if(under){const U=alignment(bf,under).T;pts=pts.concat(ring.map(i=>U.map(under.pts[i])))}
+    const c=pts.reduce((m,p)=>[m[0]+p[0]/pts.length,m[1]+p[1]/pts.length],[0,0]);
+    const tight=hull(pts).map(p=>[c[0]+(p[0]-c[0])*1.15,c[1]+(p[1]-c[1])*1.2]);
+    const width=Math.max(...tight.map(p=>p[0]))-Math.min(...tight.map(p=>p[0]));
+    // push the outline out by the soft-edge width, so the fade stays off the feature itself
+    const edge=1.5*width*1.6*edgeSoft/100;
+    const poly=tight.map(p=>{const d=Math.hypot(p[0]-c[0],p[1]-c[1])||1;return [p[0]+(p[0]-c[0])/d*edge,p[1]+(p[1]-c[1])/d*edge]});
+    paste(outCtx,srcImg,poly,back,width,1.6);
+  }
+}
+function paste(outCtx,srcImg,poly,lookup,size,softness){
+  const xs=poly.map(p=>p[0]),ys=poly.map(p=>p[1]),pad=Math.ceil(size*0.12)+2;
+  const x0=Math.max(0,Math.floor(Math.min(...xs))-pad),y0=Math.max(0,Math.floor(Math.min(...ys))-pad);
+  const w=Math.min(outCtx.canvas.width,Math.ceil(Math.max(...xs))+pad)-x0;
+  const h=Math.min(outCtx.canvas.height,Math.ceil(Math.max(...ys))+pad)-y0;
+  // Work out source positions on a coarse grid, then fill in between.
+  const step=4,nx=Math.ceil(w/step)+1,ny=Math.ceil(h/step)+1,grid=[];
+  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++)grid.push(lookup([x0+i*step+.5,y0+j*step+.5]));
+  const gx=grid.map(p=>p[0]),gy=grid.map(p=>p[1]);
+  const sx0=Math.max(0,Math.floor(Math.min(...gx))-2),sy0=Math.max(0,Math.floor(Math.min(...gy))-2);
+  const sw=Math.max(2,Math.min(srcImg.width,Math.ceil(Math.max(...gx))+2)-sx0);
+  const sh=Math.max(2,Math.min(srcImg.height,Math.ceil(Math.max(...gy))+2)-sy0);
+  const sc=mk(sw,sh).getContext('2d',{willReadFrequently:true});sc.drawImage(srcImg,-sx0,-sy0);
+  const P=sc.getImageData(0,0,sw,sh).data,S=new Uint8ClampedArray(w*h*4);
+  for(let y=0;y<h;y++){const j=y/step|0,ty=y/step-j;
+    for(let x=0;x<w;x++){const i=x/step|0,tx=x/step-i,g=j*nx+i;
+      const at=d=>(grid[g][d]*(1-tx)+grid[g+1][d]*tx)*(1-ty)+(grid[g+nx][d]*(1-tx)+grid[g+nx+1][d]*tx)*ty;
+      const u=at(0)-sx0-.5,v=at(1)-sy0-.5;
+      if(u<0||v<0||u>=sw-1||v>=sh-1)continue;
+      const a=u|0,b=v|0,fu=u-a,fv=v-b,o=(b*sw+a)*4,q=(y*w+x)*4;
+      for(let c=0;c<3;c++)S[q+c]=(P[o+c]*(1-fu)+P[o+4+c]*fu)*(1-fv)+(P[o+sw*4+c]*(1-fu)+P[o+sw*4+4+c]*fu)*fv;
+      S[q+3]=255;
+    }
+  }
+  const mc=mk(w,h).getContext('2d',{willReadFrequently:true});
+  mc.beginPath();poly.forEach((p,i)=>mc[i?'lineTo':'moveTo'](p[0]-x0,p[1]-y0));mc.fill();
+  const md=mc.getImageData(0,0,w,h).data,mask=new Float32Array(w*h);
+  for(let i=0;i<w*h;i++)mask[i]=md[i*4+3]>127&&S[i*4+3]>250?1:0;
+  const img=outCtx.getImageData(x0,y0,w,h),B=img.data;
+  // Color match: take the base-minus-source difference around the edge and spread it
+  // smoothly across the inside (a low-resolution form of seamless cloning).
+  const k=Math.min(1,160/Math.max(w,h)),gw=Math.max(3,Math.round(w*k)),gh=Math.max(3,Math.round(h*k));
+  const D=[0,1,2].map(()=>new Float32Array(gw*gh)),cnt=new Float32Array(gw*gh),inside=new Uint8Array(gw*gh);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const i=y*w+x,g=Math.floor(y*gh/h)*gw+Math.floor(x*gw/w);
+    if(mask[i])inside[g]++; if(S[i*4+3]<250)continue;
+    cnt[g]++;for(let c=0;c<3;c++)D[c][g]+=B[i*4+c]-S[i*4+c];
+  }
+  const free=[];
+  for(let g=0;g<gw*gh;g++){
+    for(let c=0;c<3;c++)D[c][g]=cnt[g]?Math.max(-60,Math.min(60,D[c][g]/cnt[g])):0;
+    const x=g%gw,y=g/gw|0;
+    if(inside[g]&&x>0&&y>0&&x<gw-1&&y<gh-1)free.push(g);
+  }
+  for(let c=0;c<3;c++){const d=D[c];for(const g of free)d[g]=0;
+    for(let it=0;it<300;it++)for(const g of free)d[g]+=1.8*((d[g-1]+d[g+1]+d[g-gw]+d[g+gw])/4-d[g]);}
+  // Soft edge that fades inward from the mask outline.
+  const r=Math.max(1,Math.round(size*softness*edgeSoft/100));
+  const soft=boxBlur(boxBlur(mask,w,h,r),w,h,r);
+  for(let y=0;y<h;y++){
+    const fy=Math.min(gh-1,Math.max(0,(y+.5)*gh/h-.5)),ya=fy|0,yb=Math.min(gh-1,ya+1),ty=fy-ya;
+    for(let x=0;x<w;x++){
+      const i=y*w+x,al=mask[i]*Math.min(1,Math.max(0,(soft[i]-.5)*2));
+      if(!al)continue;
+      const fx=Math.min(gw-1,Math.max(0,(x+.5)*gw/w-.5)),xa=fx|0,xb=Math.min(gw-1,xa+1),tx=fx-xa;
+      for(let c=0;c<3;c++){
+        const d=D[c],v=(d[ya*gw+xa]*(1-tx)+d[ya*gw+xb]*tx)*(1-ty)+(d[yb*gw+xa]*(1-tx)+d[yb*gw+xb]*tx)*ty;
+        B[i*4+c]=B[i*4+c]*(1-al)+Math.max(0,Math.min(255,S[i*4+c]+v))*al;
+      }
+    }
+  }
+  outCtx.putImageData(img,x0,y0);
+}
+const goals=()=>[
+  {name:'Overall top score',by:'total'},
+  ...photos.map((p,i)=>({name:`Best mix, base photo ${i+1}`,by:'total',only:i})),
+  {name:'Most smiles',by:'smile'},
+  {name:'Best eye contact',by:'contact'}
+];
+function scores(f){
+  const b=f.blend,g=n=>b[n]||0,clamp=v=>Math.max(0,Math.min(1,v));
+  const look=['In','Out','Up','Down'].reduce((m,d)=>Math.max(m,(g('eyeLook'+d+'Left')+g('eyeLook'+d+'Right'))/2),0);
+  // a smiling squint still counts as open; only nearly shut eyes are marked down
+  const open=clamp((0.7-Math.max(g('eyeBlinkLeft'),g('eyeBlinkRight')))/0.3);
+  const away=f.dir?Math.acos(clamp(Math.abs(f.dir[2])/Math.hypot(...f.dir)))*180/Math.PI:0;
+  return {contact:open*clamp(1.3-look)*clamp(1-(away-8)/40),smile:(g('mouthSmileLeft')+g('mouthSmileRight'))/2};
+}
+// Same numbers as the score on screen. Follows the hand method: inner face first,
+// then mouth for a better smile, then eyes for better eye contact.
+function suggest(goal){
+  let best=null;
+  photos.forEach((ph,b)=>{
+    if(!ph.faces.length||(goal.only!==undefined&&goal.only!==b))return;
+    const others=photos.map((p,j)=>j===b?null:match(ph.faces,p.faces));
+    let smile=0,contact=0,changed=0,counted=0;const picks={};
+    ph.faces.forEach((bf,i)=>{
+      const opts=photos.map((p,j)=>{
+        const f=j===b?bf:others[j][i];if(!f)return null;
+        const deg=j===b?0:turn(bf,f);if(deg>30)return null;
+        const v=scores(f);return {j,deg,smile:Math.round(v.smile*100),contact:Math.round(v.contact*100)};
+      }).filter(Boolean);
+      const value={total:o=>o.smile+o.contact,smile:o=>o.smile*1000+o.contact,contact:o=>o.contact*1000+o.smile};
+      // highest value wins; ties keep the base photo
+      const pick=(list,v)=>list.reduce((t,o)=>v(o)>v(t)||(v(o)===v(t)&&o.j===b)?o:t);
+      const face=pick(opts.filter(o=>o.deg<=20),value[goal.by]);
+      let m=face,y=face;
+      if(goal.by==='total'){
+        const s2=pick(opts,o=>o.smile),c2=pick(opts,o=>o.contact);
+        if(s2.smile>m.smile)m=s2;
+        if(c2.contact>y.contact)y=c2;
+      }else m=y=pick(opts,value[goal.by]);
+      if(common.has(bf)){smile+=m.smile;contact+=y.contact;counted++}
+      const c={},under=face.j!==b&&(goal.by==='total'||m.j===face.j)?face.j:b;
+      if(under!==b)c.face=under;
+      if(m.j!==under)c.mouth=m.j;
+      if(y.j!==under)c.eyes=y.j;
+      if(Object.keys(c).length){picks[i]=c;changed+=Object.keys(c).length}
+    });
+    const n=Math.max(1,counted);
+    const v=goal.by==='total'?(smile+contact)/n:goal.by==='smile'?smile/n*1000+contact/n:contact/n*1000+smile/n;
+    // equal scores: keep the base with more people in it, then fewer changes
+    const better=!best||v>best.value||(v===best.value&&(ph.faces.length>best.size||(ph.faces.length===best.size&&changed<best.changed)));
+    if(better)best={value:v,size:ph.faces.length,changed,base:b,picks};
+  });
+  return best;
+}
+const clearCards=()=>[...$('suggest').children].forEach(c=>c.classList.remove('on'));
+// Score a mix from the photo each mouth (smile) and pair of eyes (eye contact) came from.
+function rate(){
+  const people=faces.map((f,i)=>{
+    const c=choice[i]||{},m=c.mouth??c.face??base,e=c.eyes??c.face??base;
+    return {smile:Math.round(scores(f[m]).smile*100),contact:Math.round(scores(f[e]).contact*100),m,e,i,counted:common.has(f[base])};
+  });
+  const scored=people.filter(p=>p.counted),n=Math.max(1,scored.length);
+  const avg=k=>Math.round(scored.reduce((t,p)=>t+p[k],0)/n);
+  const smile=avg('smile'),contact=avg('contact');
+  return {people,smile,contact,total:Math.round(scored.reduce((t,p)=>t+p.smile+p.contact,0)/(2*n))};
+}
+const table=r=>'<table><tr><th>Person</th><th>Swaps</th><th class="num">Smile</th><th class="num">Eye contact</th></tr>'+r.people.map(p=>
+  `<tr><td>${p.i+1}</td><td>${changes(p.i).slice(1).map(l=>`<div>${l.text}</div>`).join('')}</td>`+
+  `<td class="num">${p.counted?p.smile:'not scored'}</td><td class="num">${p.counted?p.contact:'not scored'}</td></tr>`).join('')+'</table>';
+let topScore=null;
+function showScore(){
+  const r=rate(),kept=choice;choice={};const plain=rate();choice=kept;
+  const d=topScore===null?0:r.total-topScore;
+  const who=selected===null?null:r.people[selected];
+  $('score').innerHTML=`<div class="muted">Your mix score</div><div class="big">${r.total}<small>/100</small></div>
+    <div>Smile ${r.smile}<br>Eye contact ${r.contact}</div>
+    <p class="muted">${d===0?'Same as the top suggestion.':Math.abs(d)+' points '+(d>0?'above':'below')+' the top suggestion.'}<br>With no swaps: ${plain.total}</p>
+    ${who?`<p><b>Person ${selected+1}</b><br>Smile ${who.smile}<br>Eye contact ${who.contact}${who.counted?'':'<br><span class="muted">Not scored: not found in every photo</span>'}</p>`:''}
+    <p class="muted"><b>What is this for?</b> A rough guide to how many people are smiling and looking at the camera. You don't need a high score: trust your eyes.</p>`;
+}
+// Suggestion thumbnail: always 2:1, framed on the people found in every photo.
+function thumbnail(){
+  const all=faces.map(f=>f[base]),group=all.filter(f=>common.has(f)),fs=group.length?group:all;
+  const pad=Math.max(...fs.map(f=>f.h))*.25;
+  const left=Math.min(...fs.map(f=>f.x))-pad,right=Math.max(...fs.map(f=>f.x+f.w))+pad;
+  const top=Math.min(...fs.map(f=>f.y))-pad,bottom=Math.max(...fs.map(f=>f.y+f.h))+pad;
+  // widen or heighten the face area to 2:1 so no face is cut off
+  let w=Math.max(right-left,(bottom-top)*2),h=w/2;
+  const fit=Math.min(1,result.width/w,result.height/h);
+  if(w*fit>=right-left&&h*fit>=bottom-top){w*=fit;h*=fit}
+  // keep the frame inside the photo where it fits
+  const place=(mid,size,max)=>size>max?(max-size)/2:Math.max(0,Math.min(max-size,mid-size/2));
+  const x=place((left+right)/2,w,result.width),y=place((top+bottom)/2,h,result.height);
+  const c=mk(800,400),k=800/w;
+  c.getContext('2d').drawImage(result,-x*k,-y*k,result.width*k,result.height*k);
+  c.className='group';
+  return c;
+}
+// File names start with the local date, e.g. 2026-12-26_custom_mix.jpg
+const fileName=kind=>{const d=new Date(),two=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${two(d.getMonth()+1)}-${two(d.getDate())}_${kind}.jpg`};
+function download(canvas,name){
+  canvas.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;a.click()},'image/jpeg',0.95);
+}
+function saveMix(mix,name){
+  const keep={base,choice,selected};
+  apply(mix);const out=result;
+  setBase(keep.base);choice=keep.choice;compose();
+  if(keep.selected!==null)showOptions(keep.selected);
+  download(out,name);
+}
+function apply(mix){
+  setBase(mix.base);choice=structuredClone(mix.picks);compose();
+}
+async function showSuggestions(){
+  const box=$('suggest');box.innerHTML='';$('suggestions').hidden=false;
+  findCommon();
+  const unique=new Map();
+  for(const goal of goals()){
+    const mix=suggest(goal);if(!mix)continue;
+    const key=JSON.stringify([mix.base,mix.picks]);
+    if(unique.has(key))unique.get(key).names.push(goal.name);else unique.set(key,{mix,names:[goal.name]});
+  }
+  const ranked=[...unique.values()];
+  for(const item of ranked){apply(item.mix);item.r=rate();item.plain=(choice={},rate())}
+  topScore=ranked[0].r.total;
+  for(const [rank,{mix,names,r,plain}] of ranked.entries()){
+    status('Preparing suggested mixes…');await tick();
+    apply(mix);
+    const n=Object.values(mix.picks).reduce((t,c)=>t+Object.keys(c).length,0);
+    const el=document.createElement('div');el.className='card';
+    el.innerHTML=`<div class="score">${r.total}/100</div><b>Mix ${rank+1}: ${names.join(' · ')}</b>
+      <div>Smile ${r.smile} · Eye contact ${r.contact}</div>
+      <div class="muted">Base photo ${mix.base+1} with no swaps would score ${plain.total} · ${n} swap${n===1?'':'s'}</div>
+      <details class="why"><summary>Person by person</summary>${table(r)}</details>`;
+    // one crop around all the faces; clicking the card loads the full photo below
+    const group=thumbnail();
+    el.querySelector('.why').before(group);
+    el.title='Click to open this mix below';
+    el.onclick=()=>{apply(mix);[...box.children].forEach(c=>c.classList.toggle('on',c===el));
+      $('controls').open=true;draw();$('controls').scrollIntoView({behavior:'smooth'})};
+    el.querySelector('.why').onclick=e=>e.stopPropagation();
+    const save=document.createElement('button');save.className='primary';save.title='Download';save.setAttribute('aria-label','Download');
+    save.innerHTML='<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v8M4.5 7L8 10.5 11.5 7M3 14h10"/></svg>';
+    save.onclick=e=>{e.stopPropagation();saveMix(mix,fileName(`suggested_mix_${rank+1}`))};
+    el.querySelector('.score').append(' ',save);
+    box.append(el);
+  }
+  apply(ranked[0].mix);box.firstChild.classList.add('on');
+}
+let common=new Set();
+function findCommon(){
+  common=new Set();
+  const a=photos.reduce((m,p,i)=>p.faces.length>photos[m].faces.length?i:m,0);
+  const others=photos.map((p,j)=>j===a?null:match(photos[a].faces,p.faces));
+  photos[a].faces.forEach((f,i)=>{
+    const all=photos.map((p,j)=>j===a?f:others[j][i]);
+    if(all.every(Boolean))all.forEach(x=>common.add(x));
+  });
+}
+function setBase(b){
+  if(cropBox&&(cropBox.x+cropBox.w>photos[b].img.width||cropBox.y+cropBox.h>photos[b].img.height))cropBox=null;
+  base=b;choice={};selected=null;$('hint').hidden=false;$('softrow').hidden=true;$('mix').innerHTML='';$('strip').innerHTML='';$('detail').textContent='';
+  const others=photos.map((p,i)=>i===b?null:match(photos[b].faces,p.faces));
+  faces=photos[b].faces.map((f,i)=>photos.map((p,j)=>j===b?f:others[j][i]));
+  [...$('bases').children].forEach((el,i)=>el.classList.toggle('on',i===b));
+  compose();
+}
+function compose(){
+  result=mk(photos[base].img.width,photos[base].img.height);
+  const c=result.getContext('2d',{willReadFrequently:true});
+  c.drawImage(photos[base].img,0,0);
+  for(const [i,picks] of Object.entries(choice)) for(const k of Object.keys(NAMES)){
+    const j=picks[k];if(j===undefined)continue;
+    edgeSoft=softness_.get(faces[i][base])??5;
+    if(k==='face')swapFace(c,photos[j].img,faces[i][base],faces[i][j]);
+    else swapPart(c,photos[j].img,faces[i][base],faces[i][j],k,picks.face!==undefined?faces[i][picks.face]:null);
+  }
+  draw();
+}
+let cropBox=null,cropping=false,shape=null,drag=null;
+const clampTo=(v,a,b)=>Math.max(a,Math.min(b,v));
+function startCrop(kind){
+  const W=result.width,H=result.height,r=kind==='free'?null:+kind;shape=r;
+  let w=W*.9,h=H*.9;
+  if(r){w=Math.min(W,H*r);h=w/r}
+  // centre on the people so faces stay in
+  const fs=faces.map(f=>f[base]),mid=k=>fs.length?(Math.min(...fs.map(f=>f[k]))+Math.max(...fs.map(f=>f[k])))/2:null;
+  const cx=mid('cx')??W/2,cy=mid('cy')??H/2;
+  cropBox={x:clampTo(cx-w/2,0,W-w),y:clampTo(cy-h/2,0,H-h),w,h};
+  [...document.querySelectorAll('[data-shape]')].forEach(b=>b.classList.toggle('on',b.dataset.shape===kind));
+  draw();
+}
+function setCropping(on){
+  cropping=on&&!!result;drag=null;
+  $('croprow').hidden=!cropping;$('croptool').classList.toggle('on',cropping);$('croptool').setAttribute('aria-pressed',cropping);
+  $('view').style.touchAction=cropping?'none':'';$('view').style.cursor=cropping?'move':'pointer';
+  if(cropping&&!cropBox)startCrop('free');else if(result)draw();
+}
+function cropNote(){
+  const n=$('cropnote');n.hidden=!cropBox;if(!cropBox)return;
+  const c=cropBox,cut=faces.map((f,i)=>({b:f[base],i})).filter(({b})=>b.x<c.x||b.y<c.y||b.x+b.w>c.x+c.w||b.y+b.h>c.y+c.h);
+  n.className=cut.length?'warn':'muted';
+  n.textContent=(cut.length?`This crop cuts off ${cut.map(o=>'Person '+(o.i+1)).join(', ')}. `:'Crop applies to "Download mix". ')+(cropping?'Drag the box to move it, or drag a corner to resize.':'');
+}
+function drawCrop(c,v,k){
+  cropNote();if(!cropBox||peek)return;
+  const x=cropBox.x*k,y=cropBox.y*k,w=cropBox.w*k,h=cropBox.h*k,u=v.width/(v.clientWidth||v.width);
+  c.fillStyle='#0009';c.beginPath();c.rect(0,0,v.width,v.height);c.rect(x,y,w,h);c.fill('evenodd');
+  c.strokeStyle='#fff';c.lineWidth=2*u;c.strokeRect(x,y,w,h);
+  if(cropping){c.fillStyle='#fff';for(const [px,py] of [[x,y],[x+w,y],[x,y+h],[x+w,y+h]])c.fillRect(px-7*u,py-7*u,14*u,14*u)}
+}
+const at=e=>{const r=$('view').getBoundingClientRect(),k=result.width/r.width;return {x:(e.clientX-r.left)*k,y:(e.clientY-r.top)*k,k}};
+$('view').onpointerdown=e=>{
+  if(!cropping||!cropBox)return;
+  const p=at(e),c=cropBox,reach=24*p.k;
+  const corners=[[c.x,c.y,c.x+c.w,c.y+c.h],[c.x+c.w,c.y,c.x,c.y+c.h],[c.x,c.y+c.h,c.x+c.w,c.y],[c.x+c.w,c.y+c.h,c.x,c.y]];
+  const hit=corners.find(q=>Math.hypot(p.x-q[0],p.y-q[1])<reach);
+  if(hit)drag={ax:hit[2],ay:hit[3],sx:Math.sign(hit[0]-hit[2]),sy:Math.sign(hit[1]-hit[3])};
+  else if(p.x>c.x&&p.x<c.x+c.w&&p.y>c.y&&p.y<c.y+c.h)drag={dx:p.x-c.x,dy:p.y-c.y};
+  if(drag)$('view').setPointerCapture(e.pointerId);
+};
+$('view').onpointermove=e=>{
+  if(!drag)return;
+  const p=at(e),W=result.width,H=result.height;
+  if(drag.ax===undefined){cropBox.x=clampTo(p.x-drag.dx,0,W-cropBox.w);cropBox.y=clampTo(p.y-drag.dy,0,H-cropBox.h)}
+  else{ // resize from a corner; the opposite corner stays put
+    const roomW=drag.sx>0?W-drag.ax:drag.ax,roomH=drag.sy>0?H-drag.ay:drag.ay,min=Math.min(W,H)*.1;
+    let w=Math.max(min,(p.x-drag.ax)*drag.sx),h=Math.max(min,(p.y-drag.ay)*drag.sy);
+    if(shape){w=Math.min(Math.max(w,h*shape),roomW,roomH*shape);h=w/shape}else{w=Math.min(w,roomW);h=Math.min(h,roomH)}
+    cropBox={x:drag.sx>0?drag.ax:drag.ax-w,y:drag.sy>0?drag.ay:drag.ay-h,w,h};
+  }
+  draw();
+};
+$('view').onpointerup=$('view').onpointercancel=()=>drag=null;
+$('croptool').onclick=()=>setCropping(!cropping);
+$('cropdone').onclick=()=>setCropping(false);
+$('nocrop').onclick=()=>{cropBox=null;setCropping(false);cropNote()};
+for(const b of document.querySelectorAll('[data-shape]'))b.onclick=()=>startCrop(b.dataset.shape);
+function cropped(){
+  if(!cropBox)return result;
+  const c=mk(Math.round(cropBox.w),Math.round(cropBox.h));
+  c.getContext('2d').drawImage(result,-cropBox.x,-cropBox.y);
+  return c;
+}
+function draw(){
+  showScore();
+  const v=$('view'),k=Math.min(1,2000/result.width);
+  v.width=result.width*k;v.height=result.height*k;
+  const c=v.getContext('2d');
+  c.drawImage(peek?photos[base].img:result,0,0,v.width,v.height);
+  if(showBoxes&&!peek&&!cropping){
+    const u=v.width/(v.clientWidth||v.width); // canvas pixels per screen pixel
+    faces.forEach((f,i)=>{const bx=f[base];
+      c.strokeStyle=i===selected?'#2a6df4':'#fff';c.lineWidth=(i===selected?4:2)*u;
+      c.strokeRect(bx.x*k,bx.y*k,bx.w*k,bx.h*k)});
+    // Float each label where it covers no face and no other label, with a line back to its face.
+    const taken=faces.map(f=>({x:f[base].x*k-3*u,y:f[base].y*k-3*u,w:f[base].w*k+6*u,h:f[base].h*k+6*u}));
+    const hit=(a,b)=>Math.max(0,Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x))*Math.max(0,Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y));
+    c.font=`${12*u}px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif`;
+    const placed=faces.map((f,i)=>{
+      const bx=taken[i],lines=v.clientWidth&&v.clientWidth<600?[{text:`${i+1}`}]:changes(i),lh=15*u; // phones: number only
+      const w=Math.max(...lines.map(l=>c.measureText(l.text).width))+18*u,h=lines.length*lh+5*u;
+      const cx=bx.x+bx.w/2,cy=bx.y+bx.h/2;
+      let best=null;
+      // try below, above, right, left and the corners, moving further out each round
+      for(let gap=28*u;gap<Math.max(v.width,v.height)&&!(best&&!best.over);gap+=12*u){
+        const L=bx.x-w-gap,R=bx.x+bx.w+gap,T=bx.y-h-gap,B=bx.y+bx.h+gap,mx=cx-w/2,my=cy-h/2;
+        for(const [px,py] of [[mx,B],[mx,T],[R,my],[L,my],[R,B],[L,B],[R,T],[L,T]]){
+          const r={x:Math.max(0,Math.min(v.width-w,px)),y:Math.max(0,Math.min(v.height-h,py)),w,h};
+          const over=taken.reduce((t,o)=>t+hit(r,o),0);
+          if(!best||over<best.over)best={...r,over,lines,face:bx,gap};
+          if(!over)break;
+        }
+      }
+      taken.push(best);return best;
+    });
+    for(const l of placed){ // leader lines go underneath the labels
+      const f=l.face,near=(p,a,b)=>Math.max(a,Math.min(b,p));
+      const ax=near(l.x+l.w/2,f.x,f.x+f.w),ay=near(l.y+l.h/2,f.y,f.y+f.h);
+      const tx=near(ax,l.x,l.x+l.w),ty=near(ay,l.y,l.y+l.h);
+      c.beginPath();c.moveTo(ax,ay);c.lineTo(tx,ty);
+      c.strokeStyle='#000b';c.lineWidth=3*u;c.stroke();c.strokeStyle='#fff';c.lineWidth=1.2*u;c.stroke();
+    }
+    for(const {x,y,w,h,lines} of placed){
+      const lh=15*u;c.fillStyle='#000c';c.fillRect(x,y,w,h);
+      lines.forEach((l,n)=>{
+        if(l.from!==undefined){c.fillStyle=COLORS[l.from];c.fillRect(x+4*u,y+n*lh+6*u,7*u,7*u)}
+        c.fillStyle='#fff';c.fillText(l.text,x+14*u,y+n*lh+14*u)});
+    }
+  }
+  drawCrop(c,v,k);
+}
+function changes(i){
+  const picks=choice[i]||{},out=[];
+  for(const [k,name] of Object.entries(NAMES))
+    if(picks[k]!==undefined)out.push({text:`${name}: Photo ${picks[k]+1}`,from:picks[k]});
+  return [{text:`Person ${i+1}${common.has(faces[i][base])?'':' (not scored)'}`},...(out.length?out:[{text:'No swaps'}])];
+}
+const COLORS=['#ff8a00','#b455ff','#00c2a8'];
+function crop(img,box,out=460){
+  const c=mk(out,Math.round(out*box.h/box.w));
+  c.getContext('2d').drawImage(img,box.x,box.y,box.w,box.h,0,0,c.width,c.height);
+  return c;
+}
+const faceBox=f=>{const s=Math.max(f.w,f.h)*1.35;return {x:f.cx-s/2,y:f.cy-s/2,w:s,h:s}};
+const shapes=(part,f)=>(part==='face'?[INNER]:PARTS[part].map(p=>p.ring)).map(r=>hull(r.map(i=>f.pts[i])));
+// Zoom in on the feature being chosen, so the options are easy to compare.
+function partBox(part,f){
+  if(part==='face')return faceBox(f);
+  const pts=shapes(part,f).flat(),xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
+  const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+  const w=Math.max((x1-x0)*1.3,(y1-y0)*1.3*1.5),h=w/1.5;
+  return {x:(x0+x1)/2-w/2,y:(y0+y1)/2-h/2,w,h};
+}
+function showMix(i){
+  const mix=$('mix');mix.innerHTML='';
+  const f=faces[i][base],box=faceBox(f),picks=choice[i]||{};
+  const from=part=>picks[part]??picks.face??base;
+  const parts=picks.face===undefined?['eyes','nose','mouth']:['face',...['eyes','nose','mouth'].filter(k=>picks[k]!==undefined)];
+  const map=crop(result,box,720),c=map.getContext('2d'),k=720/box.w;
+  for(const part of parts){
+    c.lineJoin='round';
+    for(const poly of shapes(part,f)){
+      c.beginPath();poly.forEach((p,n)=>c[n?'lineTo':'moveTo']((p[0]-box.x)*k,(p[1]-box.y)*k));c.closePath();
+      c.strokeStyle='#000a';c.lineWidth=10;c.stroke();
+      c.strokeStyle=COLORS[from(part)];c.lineWidth=6;c.stroke();
+    }
+  }
+  const fig=(el,text)=>{const g=document.createElement('figure'),t=document.createElement('figcaption');t.innerHTML=text;g.append(el,t);mix.append(g)};
+  fig(map,'<b>Swap details</b>: which photo each feature came from'+parts.map(part=>{const j=from(part);
+    return `<div class="key"><span class="dot" style="background:${COLORS[j]}"></span><b>${NAMES[part]}</b>: Photo ${j+1}${j===base?' (base)':''}</div>`}).join(''));
+  fig(crop(result,box,720),'<b>Your mix</b>: how this face will look');
+}
+function label(f){
+  if(f.blend.eyeBlinkLeft===undefined)return '';
+  const v=scores(f),pc=n=>Math.round(n*100)+'%';
+  return `smile ${pc(v.smile)} · eye contact ${pc(v.contact)}`;
+}
+function showOptions(i){
+  selected=i;$('hint').hidden=true;$('softrow').hidden=false;$('softwho').textContent=`Person ${i+1}`;
+  $('soft').value=softness_.get(faces[i][base])??5;
+  const strip=$('strip');strip.innerHTML='';showMix(i);
+  const bar=document.createElement('div');bar.className='toolbar';bar.setAttribute('role','toolbar');$('detail').replaceChildren(bar);
+  const divider=()=>{const d=document.createElement('span');d.className='divider';d.setAttribute('aria-hidden','true');bar.append(d)};
+  for(const [k,name] of Object.entries(NAMES)){
+    const t=document.createElement('button');t.textContent=name+(choice[i]?.[k]!==undefined?' ✓':'');
+    t.className=k===mode?'on':'';t.setAttribute('aria-pressed',k===mode);t.onclick=()=>{mode=k;showOptions(i)};bar.append(t);
+    if(k==='face')divider();
+  }
+  divider();
+  const reset=document.createElement('button');reset.textContent='Reset this face';
+  reset.onclick=()=>{clearCards();softness_.delete(faces[i][base]);delete choice[i];compose();showOptions(i)};bar.append(reset);
+  faces[i].forEach((f,j)=>{
+    if(!f)return;
+    const el=document.createElement('div');el.className='opt'+((choice[i]?.[mode]??choice[i]?.face??base)==j?' on':'');
+    let note='';
+    const deg=j===base?0:turn(faces[i][base],f),far=deg>(mode==='face'?20:30);
+    if(deg>10)note=`<div class="warn">${far?'turned too far to swap.<br>Try it as base photo':'head turned: may look off'}</div>`;
+    if(far)el.style.opacity=.5;
+    el.innerHTML=`<div class="tag" style="border-color:${COLORS[j]}"><b>Photo ${j+1}</b>${j===base?' (base)':''}</div><div>${label(f)}</div>${note}`;
+    el.prepend(crop(photos[j].img,partBox(mode,f)));
+    el.onclick=()=>{if(far)return;
+      clearCards();
+      const c=choice[i]||={};
+      if(mode==='face'){ // a whole face starts fresh; parts can then be changed on top
+        delete c.eyes;delete c.nose;delete c.mouth;
+        if(j===base)delete c.face;else c.face=j;
+      }else if(j===(c.face??base))delete c[mode];else c[mode]=j;
+      compose();showOptions(i)};
+    strip.append(el);
+  });
+  draw();
+}
+$('files').onchange=async e=>{
+  const files=[...e.target.files];
+  if(files.length<2||files.length>3){status('Please choose 2 or 3 photos.');return}
+  cropBox=null;setCropping(false);$('cropnote').hidden=true;
+  $('controls').hidden=true;$('suggestions').hidden=true;$('mix').innerHTML='';$('strip').innerHTML='';$('detail').textContent='';
+  try{
+    const det=await detector();photos=[];
+    for(const [n,file] of files.entries()){
+      status(`Finding faces in photo ${n+1} of ${files.length}…`);await tick();
+      let img;
+      try{img=await createImageBitmap(file,{imageOrientation:'from-image'})}
+      catch{throw new Error(`Couldn't open ${file.name}. For HEIC photos, use Safari.`)}
+      photos.push({img,faces:await findFaces(det,img)});
+    }
+    if(!photos.some(p=>p.faces.length)){status('No faces found.');return}
+    $('bases').innerHTML='';
+    photos.forEach((p,i)=>{const b=document.createElement('button');b.textContent=`Photo ${i+1} (${p.faces.length} faces)`;
+      b.disabled=!p.faces.length;b.onclick=()=>{clearCards();setBase(i)};$('bases').append(b)});
+    $('controls').hidden=false;
+    await showSuggestions();
+    status('Pick a suggested mix, or click a face in the photo to make your own swaps.');showScore();
+  }catch(err){
+    const step=$('status').textContent;
+    const net=/fetch|load failed|import/i.test(String(err.message||err));
+    status(`Failed while: ${step} Error: ${err.message||err}.`+(net?' The download was blocked or did not arrive. Open the downloaded file in Safari (not the preview inside the chat), and check for a VPN or content blocker.':''));
+    console.error(err)}
+};
+$('controls').ontoggle=()=>{if(result&&$('controls').open)draw()};
+$('view').onclick=e=>{
+  if(cropping)return;
+  const v=$('view'),r=v.getBoundingClientRect(),k=result.width/r.width;
+  const x=(e.clientX-r.left)*k,y=(e.clientY-r.top)*k;
+  const i=faces.findIndex(f=>{const b=f[base];return x>b.x&&x<b.x+b.w&&y>b.y&&y<b.y+b.h});
+  if(i>=0){showOptions(i);$('mix').scrollIntoView({block:'nearest',behavior:'smooth'})}
+};
+$('boxes').onclick=e=>{showBoxes=!showBoxes;e.target.classList.toggle('on',showBoxes);draw()};
+$('orig').onpointerdown=()=>{peek=true;draw()};
+$('orig').onpointerup=$('orig').onpointerleave=()=>{if(peek){peek=false;draw()}};
+$('soft').onchange=()=>{softness_.set(faces[selected][base],+$('soft').value);compose();showOptions(selected)};
+$('save').onclick=()=>download(cropped(),fileName('custom_mix'));
+</script></body></html>
