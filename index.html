@@ -73,7 +73,7 @@ h3{font-size:15px;font-weight:600;margin:var(--s5) 0 var(--s1);border-top:1px so
 <p id="status" role="status"></p></details>
 
 <details id="suggestions" hidden open><summary><h2>2. Suggested mixes</h2></summary>
-<p class="muted">Click a mix to open it below, where you can swap more features. Scores (out of 100) measure smiles and eye contact.</p><div id="suggest"></div></details>
+<p class="muted">Click a mix to open it below, where you can swap more features. Scores (out of 100) measure smiles and eye contact. Suggestions skip swaps unlikely to line up cleanly.</p><div id="suggest"></div></details>
 
 <details id="controls" hidden open><summary><h2>3. Make your own mix</h2></summary>
 <p class="muted">A <b>swap</b> borrows a face or feature from another of your photos. Your <b>mix</b> is the finished picture with all its swaps.</p>
@@ -174,6 +174,21 @@ async function findFaces(det,img){
     return r&&Math.hypot(r.cx-f.cx,r.cy-f.cy)<f.w*0.5?r:f;
   }).sort((a,b)=>a.cx-b.cx);
 }
+// Sharpness and brightness of the eyes-to-mouth area, measured at a fixed size so shots compare fairly.
+function texture(img,f){
+  const ids=[33,263,61,291,1,10],xs=ids.map(i=>f.pts[i][0]),ys=ids.map(i=>f.pts[i][1]);
+  const x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x||1,h=Math.max(...ys)-y||1,n=128;
+  const c=mk(n,n).getContext('2d',{willReadFrequently:true});c.imageSmoothingQuality='high';
+  c.drawImage(img,x,y,w,h,0,0,n,n);
+  const d=c.getImageData(0,0,n,n).data,g=new Float32Array(n*n);
+  for(let i=0;i<n*n;i++)g[i]=0.299*d[i*4]+0.587*d[i*4+1]+0.114*d[i*4+2];
+  let s=0,s2=0,l=0,l2=0,m=0;
+  for(let i=0;i<n*n;i++){s+=g[i];s2+=g[i]*g[i]}
+  for(let y=1;y<n-1;y++)for(let x=1;x<n-1;x++){const i=y*n+x,v=4*g[i]-g[i-1]-g[i+1]-g[i-n]-g[i+n];l+=v;l2+=v*v;m++}
+  const mean=s/(n*n),spread=s2/(n*n)-mean*mean;
+  // fine detail relative to overall contrast, so a brighter shot doesn't count as sharper
+  return {luma:mean,sharp:(l2/m-(l/m)**2)/Math.max(1,spread)};
+}
 // Pair each base face with the same person in another photo, allowing for camera shift.
 function match(bf,of){
   const med=a=>a.length?[...a].sort((p,q)=>p-q)[a.length>>1]:0;
@@ -207,6 +222,27 @@ function turn(a,b){
   const n=v=>Math.hypot(...v),dot=a.dir[0]*b.dir[0]+a.dir[1]*b.dir[1]+a.dir[2]*b.dir[2];
   return Math.acos(Math.max(-1,Math.min(1,dot/n(a.dir)/n(b.dir))))*180/Math.PI;
 }
+// How likely a swap of sf into bf is to look wrong: 0 clean, 1 risky, with the main reasons.
+const fits=new WeakMap();
+function fit(bf,sf){
+  if(!sf||bf===sf)return {risk:0,why:[]};
+  let byBase=fits.get(bf);if(!byBase)fits.set(bf,byBase=new WeakMap());
+  if(byBase.has(sf))return byBase.get(sf);
+  const clamp=v=>Math.max(0,Math.min(1,v));
+  const parts=[
+    // eye corners, nose and temples no longer line up: the head moved or tilted between shots
+    ['head moved',1,clamp((alignment(bf,sf).err-0.025)/0.075)],
+    ['head turned',1,clamp((turn(bf,sf)-6)/22)],
+    ['blurrier',0.7,bf.sharp&&sf.sharp?clamp((1-sf.sharp/bf.sharp-0.15)/0.45):0],
+    ['sharper than the base photo',0.4,bf.sharp&&sf.sharp?clamp((1-bf.sharp/sf.sharp-0.15)/0.45):0],
+    ['different lighting',0.4,bf.luma&&sf.luma?clamp((Math.abs(Math.log((sf.luma+10)/(bf.luma+10)))-0.12)/0.4):0]
+  ];
+  const out={risk:1-parts.reduce((t,[,w,v])=>t*(1-w*v),1),why:parts.filter(([,w,v])=>w*v>=0.3).map(([n])=>n)};
+  byBase.set(sf,out);return out;
+}
+// Points a swap must gain (smile or eye contact, out of 100) before it is worth the risk of a visible join.
+const MIN_GAIN=3,RISK_POINTS=30;
+const swapCost=(bf,sf)=>bf===sf?0:MIN_GAIN+RISK_POINTS*fit(bf,sf).risk;
 // Smooth bend (thin-plate spline) that sends each "from" point to its "to" point.
 function spline(from,to){
   const n=from.length,N=n+3,U=(p,q)=>{const r=(p[0]-q[0])**2+(p[1]-q[1])**2;return r?r*Math.log(r):0};
@@ -281,8 +317,44 @@ function swapPart(outCtx,srcImg,bf,sf,part,under){
     paste(outCtx,srcImg,poly,back,width,1.6);
   }
 }
+// Image pyramids for blending in frequency bands. Planes are one-channel float images.
+function shrink(a,w,h){ // blur with a 1-4-6-4-1 kernel, keep every second pixel
+  const W=(w+1)>>1,H=(h+1)>>1,t=new Float32Array(W*h),o=new Float32Array(W*H),k=[1,4,6,4,1];
+  for(let y=0;y<h;y++){const r=y*w;
+    for(let X=0;X<W;X++){let s=0;for(let d=-2;d<=2;d++)s+=k[d+2]*a[r+Math.min(w-1,Math.max(0,2*X+d))];t[y*W+X]=s/16}}
+  for(let Y=0;Y<H;Y++)for(let X=0;X<W;X++){let s=0;for(let d=-2;d<=2;d++)s+=k[d+2]*t[Math.min(h-1,Math.max(0,2*Y+d))*W+X];o[Y*W+X]=s/16}
+  return o;
+}
+function grow(a,W,H,w,h){ // back up to w×h, smoothly
+  const o=new Float32Array(w*h);
+  for(let y=0;y<h;y++){const fy=Math.min(H-1,y/2),ya=fy|0,yb=Math.min(H-1,ya+1),ty=fy-ya;
+    for(let x=0;x<w;x++){const fx=Math.min(W-1,x/2),xa=fx|0,xb=Math.min(W-1,xa+1),tx=fx-xa;
+      o[y*w+x]=(a[ya*W+xa]*(1-tx)+a[ya*W+xb]*tx)*(1-ty)+(a[yb*W+xa]*(1-tx)+a[yb*W+xb]*tx)*ty}}
+  return o;
+}
+// Blend each frequency band with its own width of edge: broad shading fades over a wide
+// area, fine detail (skin, hair, lashes) switches over a narrow one, so neither a hard
+// line nor a doubled, ghosted edge shows.
+function bandBlend(base,top,mask,w,h,levels){
+  const dims=[[w,h]],M=[mask];
+  for(let k=0;k<levels;k++){const [a,b]=dims[k];M.push(shrink(M[k],a,b));dims.push([(a+1)>>1,(b+1)>>1])}
+  return base.map((bp,c)=>{
+    const G=[[bp],[top[c]]];
+    for(let k=0;k<levels;k++)for(const g of G)g.push(shrink(g[k],...dims[k]));
+    const m=M[levels];let R=new Float32Array(m.length);
+    for(let i=0;i<m.length;i++)R[i]=G[1][levels][i]*m[i]+G[0][levels][i]*(1-m[i]);
+    for(let k=levels-1;k>=0;k--){
+      const [a,b]=dims[k],[A,B]=dims[k+1],up=grow(R,A,B,a,b),ub=grow(G[0][k+1],A,B,a,b),ut=grow(G[1][k+1],A,B,a,b),m=M[k];
+      for(let i=0;i<a*b;i++)up[i]+=(G[1][k][i]-ut[i])*m[i]+(G[0][k][i]-ub[i])*(1-m[i]);
+      R=up;
+    }
+    return R;
+  });
+}
 function paste(outCtx,srcImg,poly,lookup,size,softness){
-  const xs=poly.map(p=>p[0]),ys=poly.map(p=>p[1]),pad=Math.ceil(size*0.12)+2;
+  // number of bands: the coarsest one spans about a sixth of the face or feature
+  const levels=Math.max(1,Math.min(6,Math.floor(Math.log2(size*edgeSoft/5/12))));
+  const xs=poly.map(p=>p[0]),ys=poly.map(p=>p[1]),pad=Math.max(Math.ceil(size*0.12),5*2**levels)+2;
   const x0=Math.max(0,Math.floor(Math.min(...xs))-pad),y0=Math.max(0,Math.floor(Math.min(...ys))-pad);
   const w=Math.min(outCtx.canvas.width,Math.ceil(Math.max(...xs))+pad)-x0;
   const h=Math.min(outCtx.canvas.height,Math.ceil(Math.max(...ys))+pad)-y0;
@@ -327,25 +399,28 @@ function paste(outCtx,srcImg,poly,lookup,size,softness){
   }
   for(let c=0;c<3;c++){const d=D[c];for(const g of free)d[g]=0;
     for(let it=0;it<300;it++)for(const g of free)d[g]+=1.8*((d[g-1]+d[g+1]+d[g-gw]+d[g+gw])/4-d[g]);}
-  // Soft edge that fades inward from the mask outline.
-  const r=Math.max(1,Math.round(size*softness*edgeSoft/100));
-  const soft=boxBlur(boxBlur(mask,w,h,r),w,h,r);
+  // Narrow edge for the finest band, fading inward from the mask outline; the bands widen it.
+  const r=Math.max(1,Math.round(size*softness*edgeSoft/200));
+  const soft=boxBlur(boxBlur(mask,w,h,r),w,h,r),al=new Float32Array(w*h);
+  for(let i=0;i<w*h;i++)al[i]=mask[i]*Math.min(1,Math.max(0,(soft[i]-.5)*2));
+  // Colour-matched source, and the base photo wherever the source has no pixels.
+  const top=[0,1,2].map(()=>new Float32Array(w*h)),under=[0,1,2].map(()=>new Float32Array(w*h));
   for(let y=0;y<h;y++){
     const fy=Math.min(gh-1,Math.max(0,(y+.5)*gh/h-.5)),ya=fy|0,yb=Math.min(gh-1,ya+1),ty=fy-ya;
     for(let x=0;x<w;x++){
-      const i=y*w+x,al=mask[i]*Math.min(1,Math.max(0,(soft[i]-.5)*2));
-      if(!al)continue;
-      const fx=Math.min(gw-1,Math.max(0,(x+.5)*gw/w-.5)),xa=fx|0,xb=Math.min(gw-1,xa+1),tx=fx-xa;
+      const i=y*w+x,fx=Math.min(gw-1,Math.max(0,(x+.5)*gw/w-.5)),xa=fx|0,xb=Math.min(gw-1,xa+1),tx=fx-xa;
       for(let c=0;c<3;c++){
         const d=D[c],v=(d[ya*gw+xa]*(1-tx)+d[ya*gw+xb]*tx)*(1-ty)+(d[yb*gw+xa]*(1-tx)+d[yb*gw+xb]*tx)*ty;
-        B[i*4+c]=B[i*4+c]*(1-al)+Math.max(0,Math.min(255,S[i*4+c]+v))*al;
+        under[c][i]=B[i*4+c];top[c][i]=S[i*4+3]>250?S[i*4+c]+v:B[i*4+c];
       }
     }
   }
+  const out=bandBlend(under,top,al,w,h,levels);
+  for(let i=0;i<w*h;i++)for(let c=0;c<3;c++)B[i*4+c]=out[c][i];
   outCtx.putImageData(img,x0,y0);
 }
 const goals=()=>[
-  {name:'Overall top score',by:'total'},
+  {name:'Best overall',by:'total'},
   ...photos.map((p,i)=>({name:`Best mix, base photo ${i+1}`,by:'total',only:i})),
   {name:'Most smiles',by:'smile'},
   {name:'Best eye contact',by:'contact'}
@@ -360,37 +435,47 @@ function scores(f){
 }
 // Same numbers as the score on screen. Follows the hand method: inner face first,
 // then mouth for a better smile, then eyes for better eye contact.
+// Each swap has to gain more than it risks (swapCost), so a few points never buy a visible join.
 function suggest(goal){
   let best=null;
   photos.forEach((ph,b)=>{
     if(!ph.faces.length||(goal.only!==undefined&&goal.only!==b))return;
     const others=photos.map((p,j)=>j===b?null:match(ph.faces,p.faces));
-    let smile=0,contact=0,changed=0,counted=0;const picks={};
+    let smile=0,contact=0,changed=0,counted=0,risk=0;const picks={};
     ph.faces.forEach((bf,i)=>{
       const opts=photos.map((p,j)=>{
         const f=j===b?bf:others[j][i];if(!f)return null;
         const deg=j===b?0:turn(bf,f);if(deg>30)return null;
-        const v=scores(f);return {j,deg,smile:Math.round(v.smile*100),contact:Math.round(v.contact*100)};
+        const v=scores(f);return {j,deg,f,cost:swapCost(bf,f),smile:Math.round(v.smile*100),contact:Math.round(v.contact*100)};
       }).filter(Boolean);
-      const value={total:o=>o.smile+o.contact,smile:o=>o.smile*1000+o.contact,contact:o=>o.contact*1000+o.smile};
+      // gain after the cost of the swap; the other measure only breaks ties
+      const gain={total:o=>o.smile+o.contact,smile:o=>o.smile,contact:o=>o.contact}[goal.by];
+      const tie={total:()=>0,smile:o=>o.contact,contact:o=>o.smile}[goal.by];
+      const worth=o=>(gain(o)-o.cost)*1000+tie(o);
       // highest value wins; ties keep the base photo
       const pick=(list,v)=>list.reduce((t,o)=>v(o)>v(t)||(v(o)===v(t)&&o.j===b)?o:t);
-      const face=pick(opts.filter(o=>o.deg<=20),value[goal.by]);
+      const face=pick(opts.filter(o=>o.deg<=20),worth);
       let m=face,y=face;
       if(goal.by==='total'){
-        const s2=pick(opts,o=>o.smile),c2=pick(opts,o=>o.contact);
-        if(s2.smile>m.smile)m=s2;
-        if(c2.contact>y.contact)y=c2;
-      }else m=y=pick(opts,value[goal.by]);
+        // a feature from the photo the face already came from adds no new join
+        const extra=o=>o.j===face.j?0:o.cost;
+        const s2=pick(opts,o=>o.smile-extra(o)),c2=pick(opts,o=>o.contact-extra(o));
+        if(s2.smile-extra(s2)>m.smile)m=s2;
+        if(c2.contact-extra(c2)>y.contact)y=c2;
+      }else m=y=pick(opts,worth);
       if(common.has(bf)){smile+=m.smile;contact+=y.contact;counted++}
+      // a base photo where this person is blurrier than in another shot costs as much as a risky swap
+      const sharpest=Math.max(...opts.map(o=>o.f.sharp||0));
+      if(sharpest&&bf.sharp)risk+=0.7*RISK_POINTS*Math.max(0,Math.min(1,(1-bf.sharp/sharpest-0.15)/0.45));
       const c={},under=face.j!==b&&(goal.by==='total'||m.j===face.j)?face.j:b;
       if(under!==b)c.face=under;
       if(m.j!==under)c.mouth=m.j;
       if(y.j!==under)c.eyes=y.j;
+      for(const k of Object.keys(c))risk+=(k==='face'?face:k==='mouth'?m:y).cost;
       if(Object.keys(c).length){picks[i]=c;changed+=Object.keys(c).length}
     });
-    const n=Math.max(1,counted);
-    const v=goal.by==='total'?(smile+contact)/n:goal.by==='smile'?smile/n*1000+contact/n:contact/n*1000+smile/n;
+    const n=Math.max(1,counted),r=risk/n;
+    const v=goal.by==='total'?(smile+contact-risk)/n:goal.by==='smile'?(smile/n-r)*1000+contact/n:(contact/n-r)*1000+smile/n;
     // equal scores: keep the base with more people in it, then fewer changes
     const better=!best||v>best.value||(v===best.value&&(ph.faces.length>best.size||(ph.faces.length===best.size&&changed<best.changed)));
     if(better)best={value:v,size:ph.faces.length,changed,base:b,picks};
@@ -699,8 +784,9 @@ function showOptions(i){
     if(!f)return;
     const el=document.createElement('div');el.className='opt'+((choice[i]?.[mode]??choice[i]?.face??base)==j?' on':'');
     let note='';
-    const deg=j===base?0:turn(faces[i][base],f),far=deg>(mode==='face'?20:30);
-    if(deg>10)note=`<div class="warn">${far?'turned too far to swap.<br>Try it as base photo':'head turned: may look off'}</div>`;
+    const deg=j===base?0:turn(faces[i][base],f),far=deg>(mode==='face'?20:30),{risk,why}=fit(faces[i][base],f);
+    if(far)note='<div class="warn">turned too far to swap.<br>Try it as base photo</div>';
+    else if(risk>=0.35)note=`<div class="warn">may look off: ${why.join(', ')||'small differences add up'}</div>`;
     if(far)el.style.opacity=.5;
     el.innerHTML=`<div class="tag" style="border-color:${COLORS[j]}"><b>Photo ${j+1}</b>${j===base?' (base)':''}</div><div>${label(f)}</div>${note}`;
     el.prepend(crop(photos[j].img,partBox(mode,f)));
@@ -728,7 +814,9 @@ $('files').onchange=async e=>{
       let img;
       try{img=await createImageBitmap(file,{imageOrientation:'from-image'})}
       catch{throw new Error(`Couldn't open ${file.name}. For HEIC photos, use Safari.`)}
-      photos.push({img,faces:await findFaces(det,img)});
+      const found=await findFaces(det,img);
+      for(const f of found)Object.assign(f,texture(img,f));
+      photos.push({img,faces:found});
     }
     if(!photos.some(p=>p.faces.length)){status('No faces found.');return}
     $('bases').innerHTML='';
