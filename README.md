@@ -19,6 +19,9 @@ A few tries, one good photo. Take 2–3 shots of a group, then borrow the best e
 - This is an early version. Swaps work best when heads barely move between shots.
 - Scores for smiles and eye contact are estimates.
 - Suggestions skip a swap unless it gains enough to outweigh the risk of a visible join (the head moved, the shot is blurrier, or the light changed).
+- Closed eyes count heavily: each person with their eyes shut takes 15 points off the score, and suggestions borrow open eyes from another shot when they can.
+- Turn on **Show joins** to see where each swap's edge was placed (yellow) and where your shots differ (red). Edges move inward to avoid hair or anything else that moved.
+- The version number is at the bottom of the page.
 - You need to be online for the face detector to load.
 
 ## Credits
