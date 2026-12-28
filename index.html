@@ -37,6 +37,7 @@ input[type=range]{accent-color:var(--accent);vertical-align:middle;margin-left:v
 #strip{display:flex;gap:var(--s3);flex-wrap:wrap;margin-bottom:var(--s3)}
 .opt{background:#fff;border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s1);box-shadow:var(--lift);cursor:pointer;text-align:center;font-size:13px}
 .opt.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}.opt canvas{display:block;width:230px;border-radius:var(--s2)}
+.card:focus-visible,.opt:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .tag{border-top:4px solid;padding-top:var(--s1);margin-top:var(--s1)}.warn{color:#9a4a00}
 #suggest{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:var(--s3);margin:var(--s3) 0 var(--s2);align-items:flex-start}
 .card{background:#fff;border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s2);min-width:0;font-size:13px;box-shadow:var(--lift);cursor:pointer}
@@ -62,14 +63,14 @@ h3{font-size:15px;font-weight:600;margin:var(--s5) 0 var(--s1);border-top:1px so
 <p class="tagline">A few tries, one good photo. Your photos never leave your device.</p>
 <details open><summary><h2>How it works</h2></summary>
 <ol>
-<li>Choose 2–3 photos of the same group, taken seconds apart.</li>
+<li>Choose 2–4 photos of the same group, taken seconds apart.</li>
 <li>Pick one of the suggested mixes.</li>
 <li>Make your own swaps if you like, then download your mix.</li>
 </ol>
 <p class="muted">Your photos stay in this browser tab. The internet is used only to download the face detector.</p></details>
 
 <details open><summary><h2>1. Your photos</h2></summary>
-<label>Choose 2–3 photos: <input id="files" type="file" accept="image/*" multiple></label>
+<label>Choose 2–4 photos: <input id="files" type="file" accept="image/*" multiple></label>
 <p id="status" role="status"></p></details>
 
 <details id="suggestions" hidden open><summary><h2>2. Suggested mixes</h2></summary>
@@ -83,7 +84,7 @@ h3{font-size:15px;font-weight:600;margin:var(--s5) 0 var(--s1);border-top:1px so
 <p class="row" id="bases"></p>
 
 <h3>Step 2: Click a face to swap its features</h3>
-<p class="row"><span>Toggles:</span><button id="boxes" class="on">Boxes &amp; labels</button><button id="orig">Hold to see original</button><button id="croptool" aria-pressed="false">Crop</button></p>
+<p class="row"><span>Toggles:</span><button id="orig">Hold to see original</button><button id="boxes" class="on">Boxes &amp; labels</button><button id="joins" aria-pressed="false" title="Red: where the shots differ. Yellow: where each swap's edge was placed. Dashed: the outline it started from.">Show joins</button><button id="croptool" aria-pressed="false">Crop</button></p>
 <p class="row" id="croprow" hidden><span>Crop shape:</span><button data-shape="free">Free</button><button data-shape="1">Square</button><button data-shape="0.8">4:5 portrait</button><button data-shape="0.5625">9:16 story</button><button id="nocrop">Remove crop</button><button id="cropdone" class="primary">Done</button></p>
 <p class="muted" id="cropnote" role="status" hidden></p>
 <div class="stage"><canvas id="view"></canvas><aside id="score"></aside></div>
@@ -95,7 +96,7 @@ h3{font-size:15px;font-weight:600;margin:var(--s5) 0 var(--s1);border-top:1px so
 
 <h3>Step 4: Download your mix</h3>
 <p><button id="save" class="primary">Download mix</button></p></details>
-<footer>by Fivebarn Studio</footer>
+<footer>by Fivebarn Studio · version 01.03.00</footer>
 <script type="module">
 const CDN='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL='https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
@@ -122,7 +123,7 @@ const status=t=>$('status').textContent=t;
 const mk=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
 const tick=()=>new Promise(r=>setTimeout(r));
 let edgeSoft=5;const softness_=new WeakMap();
-let photos=[],base=0,faces=[],choice={},selected=null,mode='face',showBoxes=true,peek=false,result=null,landmarker=null;
+let photos=[],base=0,faces=[],choice={},selected=null,mode='face',showBoxes=true,showJoins=false,joins=[],peek=false,result=null,landmarker=null;
 
 async function detector(){
   if(window.__detector) return window.__detector;
@@ -242,6 +243,9 @@ function fit(bf,sf){
 }
 // Points a swap must gain (smile or eye contact, out of 100) before it is worth the risk of a visible join.
 const MIN_GAIN=3,RISK_POINTS=30;
+// Closed eyes are what people notice first in a group photo, so one blink costs more than its
+// share of the average. Suggestions charge BLINK_POINTS per person; the shown score takes off BLINK_SHOWN.
+const BLINK_POINTS=40,BLINK_SHOWN=15,shut=f=>scores(f).open<0.5;
 const swapCost=(bf,sf)=>bf===sf?0:MIN_GAIN+RISK_POINTS*fit(bf,sf).risk;
 // Smooth bend (thin-plate spline) that sends each "from" point to its "to" point.
 function spline(from,to){
@@ -294,7 +298,9 @@ function swapFace(outCtx,srcImg,bf,sf){
   const ids=[...INNER,...ANCHOR],poly=INNER.map(target);
   const norm=p=>[(p[0]-bf.cx)/bf.w,(p[1]-bf.cy)/bf.w];
   const warp=spline(ids.map(i=>norm(target(i))),ids.map(source));
-  paste(outCtx,srcImg,poly,p=>warp(norm(p)),bf.w,1.0);
+  // the edge may move in towards, but never into, the eyes, brows, nose and mouth
+  const feats=Object.values(PARTS).flat().map(({ring})=>hull(ring.flatMap(i=>[bf.pts[i],T.map(sf.pts[i])])));
+  paste(outCtx,srcImg,poly,p=>warp(norm(p)),bf.w,1.0,feats);
 }
 function swapPart(outCtx,srcImg,bf,sf,part,under){
   const head=alignment(bf,sf).T;
@@ -314,7 +320,7 @@ function swapPart(outCtx,srcImg,bf,sf,part,under){
     // push the outline out by the soft-edge width, so the fade stays off the feature itself
     const edge=1.5*width*1.6*edgeSoft/100;
     const poly=tight.map(p=>{const d=Math.hypot(p[0]-c[0],p[1]-c[1])||1;return [p[0]+(p[0]-c[0])/d*edge,p[1]+(p[1]-c[1])/d*edge]});
-    paste(outCtx,srcImg,poly,back,width,1.6);
+    paste(outCtx,srcImg,poly,back,width,1.6,[tight]);
   }
 }
 // Image pyramids for blending in frequency bands. Planes are one-channel float images.
@@ -351,7 +357,70 @@ function bandBlend(base,top,mask,w,h,levels){
     return R;
   });
 }
-function paste(outCtx,srcImg,poly,lookup,size,softness){
+// Move the edge of a swap to where the two shots already agree (plain skin, rather than hair,
+// glasses or a collar that moved), anywhere between the features (keep, a list of outlines) and the outline (poly).
+// Works around the feature like a clock face: for each direction, pick how far out the edge sits,
+// keeping neighbouring directions close so the edge stays smooth.
+function placeSeam(mask,S,B,w,h,x0,y0,poly,keep,fade){
+  // where the shots differ: compare brightness gradients, so an even colour shift doesn't count
+  const lum=(P,i)=>0.299*P[i*4]+0.587*P[i*4+1]+0.114*P[i*4+2],raw=new Float32Array(w*h);
+  for(let y=0;y<h-1;y++)for(let x=0;x<w-1;x++){const i=y*w+x;
+    if(S[i*4+3]<250||S[(i+1)*4+3]<250||S[(i+w)*4+3]<250){raw[i]=60;continue}
+    const s=lum(S,i),b=lum(B,i);
+    raw[i]=Math.abs(lum(S,i+1)-s-lum(B,i+1)+b)+Math.abs(lum(S,i+w)-s-lum(B,i+w)+b);
+  }
+  // spread each difference by the fade width, so the edge passes clear of it, not right beside it
+  const cost=boxBlur(boxBlur(raw,w,h,Math.max(2,fade)),w,h,Math.max(1,fade>>1));
+  // ignore differences at the level of ordinary noise and JPEG blocks: only real changes move the edge
+  const seen=[];for(let i=0;i<w*h;i+=7)if(mask[i])seen.push(cost[i]);seen.sort((a,b)=>a-b);
+  const noise=seen[seen.length>>1]||0,floor=1.5*noise,pull=2+3*noise;
+  for(let i=0;i<w*h;i++)cost[i]=Math.max(0,cost[i]-floor);
+  const P=poly.map(p=>[p[0]-x0,p[1]-y0]),K=keep.map(f=>f.map(p=>[p[0]-x0,p[1]-y0]));
+  const c=P.reduce((m,p)=>[m[0]+p[0]/P.length,m[1]+p[1]/P.length],[0,0]);
+  const reach=(pts,a,far)=>{ // distance from c along direction a to where it first (or last) crosses an outline
+    const dx=Math.cos(a),dy=Math.sin(a);let near=Infinity,last=0;
+    for(let i=0;i<pts.length;i++){const p=pts[i],q=pts[(i+1)%pts.length],ex=q[0]-p[0],ey=q[1]-p[1],den=dx*ey-dy*ex;
+      if(Math.abs(den)<1e-9)continue;
+      const fx=p[0]-c[0],fy=p[1]-c[1],t=(fx*ey-fy*ex)/den,u=(fx*dy-fy*dx)/den;
+      if(t>0&&u>=-1e-6&&u<=1+1e-6){near=Math.min(near,t);last=Math.max(last,t)}}
+    return far?last:near===Infinity?0:near;
+  };
+  const perim=P.reduce((t,p,i)=>t+Math.hypot(p[0]-P[(i+1)%P.length][0],p[1]-P[(i+1)%P.length][1]),0);
+  const N=Math.max(48,Math.min(240,Math.round(perim/4))),ang=k=>2*Math.PI*k/N;
+  const hi=[],lo=[];
+  for(let k=0;k<N;k++){const o=reach(P,ang(k)),f=Math.max(0,...K.map(q=>reach(q,ang(k),true)));hi.push(o);lo.push(Math.min(o,f?f+fade:0))}
+  const R=Math.ceil(Math.max(...hi))+1,INF=1e30;
+  const at=(k,r)=>{ // cost of the edge passing at radius r in direction k
+    if(r<lo[k]-0.5||r>hi[k]+0.5)return INF;
+    const x=Math.round(c[0]+r*Math.cos(ang(k))),y=Math.round(c[1]+r*Math.sin(ang(k)));
+    const v=x<0||y<0||x>=w||y>=h?60:cost[y*w+x];
+    return v+pull*(hi[k]-r)/(hi[k]-lo[k]+1); // unless something differs, keep the full outline
+  };
+  // three laps round the circle, then keep the middle one, so the ends meet up
+  // between neighbouring directions the edge may move 2px, or as far as the outlines themselves move
+  const L=3*N,acc=new Float32Array(R),from=Array.from({length:L},()=>new Int16Array(R));
+  let prev=Float32Array.from({length:R},(_,r)=>at(0,r));
+  for(let s2=1;s2<L;s2++){const k=s2%N,b=(k+N-1)%N,J=2+Math.ceil(Math.max(Math.abs(hi[k]-hi[b]),Math.abs(lo[k]-lo[b])));
+    for(let r=0;r<R;r++){const here=at(k,r);let best=INF,arg=r;
+      if(here<INF)for(let d=-J;d<=J;d++){const q=r+d;if(q<0||q>=R)continue;const v=prev[q]+0.5*Math.max(0,Math.abs(d)-J+2);if(v<best){best=v;arg=q}}
+      acc[r]=best+here;from[s2][r]=arg}
+    prev=Float32Array.from(acc);
+  }
+  let r=prev.reduce((m,v,i)=>v<prev[m]?i:m,0);const path=new Array(L);
+  for(let s2=L-1;s2>=0;s2--){path[s2]=r;r=from[s2][r]}
+  const ring=[];for(let k=0;k<N;k++){const q=Math.max(lo[k],Math.min(hi[k],path[N+k]));ring.push([c[0]+q*Math.cos(ang(k)),c[1]+q*Math.sin(ang(k))])}
+  const mc=mk(w,h).getContext('2d',{willReadFrequently:true});
+  mc.beginPath();ring.forEach((p,i)=>mc[i?'lineTo':'moveTo'](p[0],p[1]));mc.fill();
+  const md=mc.getImageData(0,0,w,h).data,outline=Uint8Array.from(mask);
+  for(let i=0;i<w*h;i++)if(md[i*4+3]<=127)mask[i]=0;
+  // for "Show joins": where the shots differ inside the outline, and where the edge ended up
+  const heat=mk(w,h),hc=heat.getContext('2d'),hd=hc.createImageData(w,h);
+  for(let i=0;i<w*h;i++){const v=Math.min(1,cost[i]/16);if(!outline[i])continue;
+    hd.data[i*4]=255;hd.data[i*4+1]=Math.round(140*(1-v));hd.data[i*4+2]=0;hd.data[i*4+3]=Math.round(200*v*v)}
+  hc.putImageData(hd,0,0);
+  joins.push({x0,y0,w,h,heat,outline:poly,seam:ring.map(p=>[p[0]+x0,p[1]+y0])});
+}
+function paste(outCtx,srcImg,poly,lookup,size,softness,keep){
   // number of bands: the coarsest one spans about a sixth of the face or feature
   const levels=Math.max(1,Math.min(6,Math.floor(Math.log2(size*edgeSoft/5/12))));
   const xs=poly.map(p=>p[0]),ys=poly.map(p=>p[1]),pad=Math.max(Math.ceil(size*0.12),5*2**levels)+2;
@@ -382,6 +451,8 @@ function paste(outCtx,srcImg,poly,lookup,size,softness){
   const md=mc.getImageData(0,0,w,h).data,mask=new Float32Array(w*h);
   for(let i=0;i<w*h;i++)mask[i]=md[i*4+3]>127&&S[i*4+3]>250?1:0;
   const img=outCtx.getImageData(x0,y0,w,h),B=img.data;
+  const r=Math.max(1,Math.round(size*softness*edgeSoft/200));
+  if(keep)placeSeam(mask,S,B,w,h,x0,y0,poly,keep,r);
   // Color match: take the base-minus-source difference around the edge and spread it
   // smoothly across the inside (a low-resolution form of seamless cloning).
   const k=Math.min(1,160/Math.max(w,h)),gw=Math.max(3,Math.round(w*k)),gh=Math.max(3,Math.round(h*k));
@@ -400,7 +471,6 @@ function paste(outCtx,srcImg,poly,lookup,size,softness){
   for(let c=0;c<3;c++){const d=D[c];for(const g of free)d[g]=0;
     for(let it=0;it<300;it++)for(const g of free)d[g]+=1.8*((d[g-1]+d[g+1]+d[g-gw]+d[g+gw])/4-d[g]);}
   // Narrow edge for the finest band, fading inward from the mask outline; the bands widen it.
-  const r=Math.max(1,Math.round(size*softness*edgeSoft/200));
   const soft=boxBlur(boxBlur(mask,w,h,r),w,h,r),al=new Float32Array(w*h);
   for(let i=0;i<w*h;i++)al[i]=mask[i]*Math.min(1,Math.max(0,(soft[i]-.5)*2));
   // Colour-matched source, and the base photo wherever the source has no pixels.
@@ -425,13 +495,28 @@ const goals=()=>[
   {name:'Most smiles',by:'smile'},
   {name:'Best eye contact',by:'contact'}
 ];
+// How open each eye is: gap between the eyelids divided by the eye's width (about 0.25-0.4 open, under 0.12 shut).
+const lid=(p,a,b,up,lo)=>up.reduce((t,u,i)=>t+Math.hypot(p[u][0]-p[lo[i]][0],p[u][1]-p[lo[i]][1]),0)/up.length/(Math.hypot(p[a][0]-p[b][0],p[a][1]-p[b][1])||1);
+const eyeGaps=f=>[lid(f.pts,33,133,[159,158,160],[145,153,144]),lid(f.pts,362,263,[386,385,387],[374,380,373])];
+// Remember how wide each person's eyes get in their most open shot, to compare every shot against.
+function notePeakEyes(){
+  for(const ph of photos)for(const f of ph.faces)f.peak=eyeGaps(f);
+  photos.forEach((a,i)=>photos.forEach((b,j)=>{if(i===j)return;
+    match(a.faces,b.faces).forEach((g,k)=>{if(!g)return;const f=a.faces[k],e=eyeGaps(g);f.peak=f.peak.map((v,n)=>Math.max(v,e[n]))})}));
+}
 function scores(f){
   const b=f.blend,g=n=>b[n]||0,clamp=v=>Math.max(0,Math.min(1,v));
   const look=['In','Out','Up','Down'].reduce((m,d)=>Math.max(m,(g('eyeLook'+d+'Left')+g('eyeLook'+d+'Right'))/2),0);
-  // a smiling squint still counts as open; only nearly shut eyes are marked down
-  const open=clamp((0.7-Math.max(g('eyeBlinkLeft'),g('eyeBlinkRight')))/0.3);
+  // Eyes count as shut if the detector says so, or if the eyelids are much closer together than in
+  // this person's most open shot (or nearly touching, if they blinked in every shot).
+  // A smiling squint still counts as open; only nearly shut eyes are marked down.
+  // A broad smile narrows the eyes, so it takes a smaller gap to count as shut. The nearly-touching
+  // check is only for people with no open-eyed shot to compare with, so naturally narrow eyes aren't flagged.
+  const gaps=eyeGaps(f),peak=f.peak||gaps,smile=(g('mouthSmileLeft')+g('mouthSmileRight'))/2;
+  const lids=Math.max(...gaps.map((v,n)=>Math.max(clamp((0.6-0.15*smile-v/peak[n])/0.3),peak[n]<0.18?clamp((0.14-v)/0.08):0)));
+  const open=Math.min(clamp((0.7-Math.max(g('eyeBlinkLeft'),g('eyeBlinkRight')))/0.3),1-lids);
   const away=f.dir?Math.acos(clamp(Math.abs(f.dir[2])/Math.hypot(...f.dir)))*180/Math.PI:0;
-  return {contact:open*clamp(1.3-look)*clamp(1-(away-8)/40),smile:(g('mouthSmileLeft')+g('mouthSmileRight'))/2};
+  return {open,contact:open*clamp(1.3-look)*clamp(1-(away-8)/40),smile:(g('mouthSmileLeft')+g('mouthSmileRight'))/2};
 }
 // Same numbers as the score on screen. Follows the hand method: inner face first,
 // then mouth for a better smile, then eyes for better eye contact.
@@ -441,17 +526,18 @@ function suggest(goal){
   photos.forEach((ph,b)=>{
     if(!ph.faces.length||(goal.only!==undefined&&goal.only!==b))return;
     const others=photos.map((p,j)=>j===b?null:match(ph.faces,p.faces));
+    // risk: points charged for swaps, blur and closed eyes
     let smile=0,contact=0,changed=0,counted=0,risk=0;const picks={};
     ph.faces.forEach((bf,i)=>{
       const opts=photos.map((p,j)=>{
         const f=j===b?bf:others[j][i];if(!f)return null;
         const deg=j===b?0:turn(bf,f);if(deg>30)return null;
-        const v=scores(f);return {j,deg,f,cost:swapCost(bf,f),smile:Math.round(v.smile*100),contact:Math.round(v.contact*100)};
+        const v=scores(f);return {j,deg,f,cost:swapCost(bf,f),shut:Math.round(BLINK_POINTS*(1-v.open)),smile:Math.round(v.smile*100),contact:Math.round(v.contact*100)};
       }).filter(Boolean);
       // gain after the cost of the swap; the other measure only breaks ties
       const gain={total:o=>o.smile+o.contact,smile:o=>o.smile,contact:o=>o.contact}[goal.by];
       const tie={total:()=>0,smile:o=>o.contact,contact:o=>o.smile}[goal.by];
-      const worth=o=>(gain(o)-o.cost)*1000+tie(o);
+      const worth=o=>(gain(o)-o.cost-o.shut)*1000+tie(o);
       // highest value wins; ties keep the base photo
       const pick=(list,v)=>list.reduce((t,o)=>v(o)>v(t)||(v(o)===v(t)&&o.j===b)?o:t);
       const face=pick(opts.filter(o=>o.deg<=20),worth);
@@ -459,11 +545,11 @@ function suggest(goal){
       if(goal.by==='total'){
         // a feature from the photo the face already came from adds no new join
         const extra=o=>o.j===face.j?0:o.cost;
-        const s2=pick(opts,o=>o.smile-extra(o)),c2=pick(opts,o=>o.contact-extra(o));
+        const s2=pick(opts,o=>o.smile-extra(o)),c2=pick(opts,o=>o.contact-o.shut-extra(o));
         if(s2.smile-extra(s2)>m.smile)m=s2;
-        if(c2.contact-extra(c2)>y.contact)y=c2;
+        if(c2.contact-c2.shut-extra(c2)>y.contact-y.shut)y=c2;
       }else m=y=pick(opts,worth);
-      if(common.has(bf)){smile+=m.smile;contact+=y.contact;counted++}
+      if(common.has(bf)){smile+=m.smile;contact+=y.contact;counted++;risk+=y.shut}
       // a base photo where this person is blurrier than in another shot costs as much as a risky swap
       const sharpest=Math.max(...opts.map(o=>o.f.sharp||0));
       if(sharpest&&bf.sharp)risk+=0.7*RISK_POINTS*Math.max(0,Math.min(1,(1-bf.sharp/sharpest-0.15)/0.45));
@@ -482,31 +568,44 @@ function suggest(goal){
   });
   return best;
 }
+// Let a clickable card work from the keyboard like a button.
+function pressable(el,label,pressed){
+  el.tabIndex=0;el.setAttribute('role','button');el.setAttribute('aria-label',label);
+  if(pressed!==undefined)el.setAttribute('aria-pressed',pressed);
+  el.onkeydown=e=>{if(e.target===el&&(e.key==='Enter'||e.key===' ')){e.preventDefault();el.click()}};
+}
 const clearCards=()=>[...$('suggest').children].forEach(c=>c.classList.remove('on'));
 // Score a mix from the photo each mouth (smile) and pair of eyes (eye contact) came from.
-function rate(){
-  const people=faces.map((f,i)=>{
-    const c=choice[i]||{},m=c.mouth??c.face??base,e=c.eyes??c.face??base;
-    return {smile:Math.round(scores(f[m]).smile*100),contact:Math.round(scores(f[e]).contact*100),m,e,i,counted:common.has(f[base])};
+// Each person as found in every photo, lined up with the faces of base photo b.
+function groupFor(b){
+  const others=photos.map((p,i)=>i===b?null:match(photos[b].faces,p.faces));
+  return photos[b].faces.map((f,i)=>photos.map((p,j)=>j===b?f:others[j][i]));
+}
+// Score a mix without drawing it: base photo b, swaps ch, people fs (from groupFor).
+function rate(b=base,ch=choice,fs=faces){
+  const people=fs.map((f,i)=>{
+    const c=ch[i]||{},m=c.mouth??c.face??b,e=c.eyes??c.face??b;
+    return {smile:Math.round(scores(f[m]).smile*100),contact:Math.round(scores(f[e]).contact*100),shut:shut(f[e]),m,e,i,counted:common.has(f[b])};
   });
   const scored=people.filter(p=>p.counted),n=Math.max(1,scored.length);
   const avg=k=>Math.round(scored.reduce((t,p)=>t+p[k],0)/n);
-  const smile=avg('smile'),contact=avg('contact');
-  return {people,smile,contact,total:Math.round(scored.reduce((t,p)=>t+p.smile+p.contact,0)/(2*n))};
+  const smile=avg('smile'),contact=avg('contact'),blinks=people.filter(p=>p.shut).map(p=>p.i+1);
+  const mean=Math.round(scored.reduce((t,p)=>t+p.smile+p.contact,0)/(2*n));
+  return {b,ch,fs,people,smile,contact,blinks,total:Math.max(0,mean-BLINK_SHOWN*scored.filter(p=>p.shut).length)};
 }
 const table=r=>'<table><tr><th>Person</th><th>Swaps</th><th class="num">Smile</th><th class="num">Eye contact</th></tr>'+r.people.map(p=>
-  `<tr><td>${p.i+1}</td><td>${changes(p.i).slice(1).map(l=>`<div>${l.text}</div>`).join('')}</td>`+
+  `<tr><td>${p.i+1}</td><td>${changes(p.i,r.ch,r.fs,r.b).slice(1).map(l=>`<div>${l.text}</div>`).join('')}</td>`+
   `<td class="num">${p.counted?p.smile:'not scored'}</td><td class="num">${p.counted?p.contact:'not scored'}</td></tr>`).join('')+'</table>';
 let topScore=null;
 function showScore(){
-  const r=rate(),kept=choice;choice={};const plain=rate();choice=kept;
+  const r=rate(),plain=rate(base,{});
   const d=topScore===null?0:r.total-topScore;
   const who=selected===null?null:r.people[selected];
   $('score').innerHTML=`<div class="muted">Your mix score</div><div class="big">${r.total}<small>/100</small></div>
-    <div>Smile ${r.smile}<br>Eye contact ${r.contact}</div>
+    <div>Smile ${r.smile}<br>Eye contact ${r.contact}</div>${r.blinks.length?`<div class="warn">Eyes closed: ${r.blinks.map(i=>'Person '+i).join(', ')}</div>`:''}
     <p class="muted">${d===0?'Same as the top suggestion.':Math.abs(d)+' points '+(d>0?'above':'below')+' the top suggestion.'}<br>With no swaps: ${plain.total}</p>
     ${who?`<p><b>Person ${selected+1}</b><br>Smile ${who.smile}<br>Eye contact ${who.contact}${who.counted?'':'<br><span class="muted">Not scored: not found in every photo</span>'}</p>`:''}
-    <p class="muted"><b>What is this for?</b> A rough guide to how many people are smiling and looking at the camera. You don't need a high score: trust your eyes.</p>`;
+    <p class="muted"><b>What is this for?</b> A rough guide to how many people are smiling and looking at the camera. Each person with closed eyes takes off ${BLINK_SHOWN} points. You don't need a high score: trust your eyes.</p>`;
 }
 // Suggestion thumbnail: always 2:1, framed on the people found in every photo.
 function thumbnail(){
@@ -529,7 +628,8 @@ function thumbnail(){
 // File names start with the local date, e.g. 2026-12-26_custom_mix.jpg
 const fileName=kind=>{const d=new Date(),two=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${two(d.getMonth()+1)}-${two(d.getDate())}_${kind}.jpg`};
 function download(canvas,name){
-  canvas.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;a.click()},'image/jpeg',0.95);
+  canvas.toBlob(b=>{const a=document.createElement('a'),url=URL.createObjectURL(b);a.href=url;a.download=name;a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),30000)},'image/jpeg',0.95);
 }
 function saveMix(mix,name){
   const keep={base,choice,selected};
@@ -551,21 +651,22 @@ async function showSuggestions(){
     if(unique.has(key))unique.get(key).names.push(goal.name);else unique.set(key,{mix,names:[goal.name]});
   }
   const ranked=[...unique.values()];
-  for(const item of ranked){apply(item.mix);item.r=rate();item.plain=(choice={},rate())}
+  for(const item of ranked){const {base:b,picks}=item.mix,fs=groupFor(b);item.r=rate(b,picks,fs);item.plain=rate(b,{},fs)}
   topScore=ranked[0].r.total;
-  for(const [rank,{mix,names,r,plain}] of ranked.entries()){
+  // build the cards last to first, so the top mix is the one left drawn below
+  for(const [rank,{mix,names,r,plain}] of [...ranked.entries()].reverse()){
     status('Preparing suggested mixes…');await tick();
     apply(mix);
     const n=Object.values(mix.picks).reduce((t,c)=>t+Object.keys(c).length,0);
     const el=document.createElement('div');el.className='card';
     el.innerHTML=`<div class="score">${r.total}/100</div><b>Mix ${rank+1}: ${names.join(' · ')}</b>
-      <div>Smile ${r.smile} · Eye contact ${r.contact}</div>
+      <div>Smile ${r.smile} · Eye contact ${r.contact}</div>${r.blinks.length?`<div class="warn">Eyes closed: ${r.blinks.map(i=>'Person '+i).join(', ')}</div>`:''}
       <div class="muted">Base photo ${mix.base+1} with no swaps would score ${plain.total} · ${n} swap${n===1?'':'s'}</div>
       <details class="why"><summary>Person by person</summary>${table(r)}</details>`;
     // one crop around all the faces; clicking the card loads the full photo below
     const group=thumbnail();
     el.querySelector('.why').before(group);
-    el.title='Click to open this mix below';
+    el.title='Click to open this mix below';pressable(el,`Open mix ${rank+1}, score ${r.total}`);
     el.onclick=()=>{apply(mix);[...box.children].forEach(c=>c.classList.toggle('on',c===el));
       $('controls').open=true;draw();$('controls').scrollIntoView({behavior:'smooth'})};
     el.querySelector('.why').onclick=e=>e.stopPropagation();
@@ -573,9 +674,9 @@ async function showSuggestions(){
     save.innerHTML='<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v8M4.5 7L8 10.5 11.5 7M3 14h10"/></svg>';
     save.onclick=e=>{e.stopPropagation();saveMix(mix,fileName(`suggested_mix_${rank+1}`))};
     el.querySelector('.score').append(' ',save);
-    box.append(el);
+    box.prepend(el);
   }
-  apply(ranked[0].mix);box.firstChild.classList.add('on');
+  box.firstChild.classList.add('on');
 }
 let common=new Set();
 function findCommon(){
@@ -590,12 +691,12 @@ function findCommon(){
 function setBase(b){
   if(cropBox&&(cropBox.x+cropBox.w>photos[b].img.width||cropBox.y+cropBox.h>photos[b].img.height))cropBox=null;
   base=b;choice={};selected=null;$('hint').hidden=false;$('softrow').hidden=true;$('mix').innerHTML='';$('strip').innerHTML='';$('detail').textContent='';
-  const others=photos.map((p,i)=>i===b?null:match(photos[b].faces,p.faces));
-  faces=photos[b].faces.map((f,i)=>photos.map((p,j)=>j===b?f:others[j][i]));
+  faces=groupFor(b);
   [...$('bases').children].forEach((el,i)=>el.classList.toggle('on',i===b));
   compose();
 }
 function compose(){
+  joins=[];
   result=mk(photos[base].img.width,photos[base].img.height);
   const c=result.getContext('2d',{willReadFrequently:true});
   c.drawImage(photos[base].img,0,0);
@@ -718,15 +819,26 @@ function draw(){
         c.fillStyle='#fff';c.fillText(l.text,x+14*u,y+n*lh+14*u)});
     }
   }
+  if(showJoins&&!peek){
+    const u=v.width/(v.clientWidth||v.width);
+    for(const j of joins){
+      c.drawImage(j.heat,j.x0*k,j.y0*k,j.w*k,j.h*k);
+      const line=(pts,color,dash)=>{c.beginPath();pts.forEach((p,n)=>c[n?'lineTo':'moveTo'](p[0]*k,p[1]*k));c.closePath();
+        c.setLineDash(dash.map(d=>d*u));c.strokeStyle='#000a';c.lineWidth=3*u;c.stroke();c.strokeStyle=color;c.lineWidth=1.5*u;c.stroke()};
+      line(j.outline,'#fff',[4,3]);line(j.seam,'#ffd400',[]);
+    }
+    c.setLineDash([]);
+  }
   drawCrop(c,v,k);
 }
-function changes(i){
-  const picks=choice[i]||{},out=[];
+function changes(i,ch=choice,fs=faces,b=base){
+  const picks=ch[i]||{},out=[];
   for(const [k,name] of Object.entries(NAMES))
     if(picks[k]!==undefined)out.push({text:`${name}: Photo ${picks[k]+1}`,from:picks[k]});
-  return [{text:`Person ${i+1}${common.has(faces[i][base])?'':' (not scored)'}`},...(out.length?out:[{text:'No swaps'}])];
+  return [{text:`Person ${i+1}${common.has(fs[i][b])?'':' (not scored)'}`},...(out.length?out:[{text:'No swaps'}])];
 }
-const COLORS=['#ff8a00','#b455ff','#00c2a8'];
+// one colour per photo (up to 4)
+const COLORS=['#ff8a00','#b455ff','#00c2a8','#ff4f9a'];
 function crop(img,box,out=460){
   const c=mk(out,Math.round(out*box.h/box.w));
   c.getContext('2d').drawImage(img,box.x,box.y,box.w,box.h,0,0,c.width,c.height);
@@ -764,7 +876,7 @@ function showMix(i){
 function label(f){
   if(f.blend.eyeBlinkLeft===undefined)return '';
   const v=scores(f),pc=n=>Math.round(n*100)+'%';
-  return `smile ${pc(v.smile)} · eye contact ${pc(v.contact)}`;
+  return `smile ${pc(v.smile)} · eye contact ${pc(v.contact)}${v.open<0.5?' · <span class="warn">eyes closed</span>':''}`;
 }
 function showOptions(i){
   selected=i;$('hint').hidden=true;$('softrow').hidden=false;$('softwho').textContent=`Person ${i+1}`;
@@ -787,9 +899,10 @@ function showOptions(i){
     const deg=j===base?0:turn(faces[i][base],f),far=deg>(mode==='face'?20:30),{risk,why}=fit(faces[i][base],f);
     if(far)note='<div class="warn">turned too far to swap.<br>Try it as base photo</div>';
     else if(risk>=0.35)note=`<div class="warn">may look off: ${why.join(', ')||'small differences add up'}</div>`;
-    if(far)el.style.opacity=.5;
+    if(far){el.style.opacity=.5;el.setAttribute('aria-disabled','true')}
     el.innerHTML=`<div class="tag" style="border-color:${COLORS[j]}"><b>Photo ${j+1}</b>${j===base?' (base)':''}</div><div>${label(f)}</div>${note}`;
     el.prepend(crop(photos[j].img,partBox(mode,f)));
+    pressable(el,`${NAMES[mode]} from photo ${j+1}${j===base?' (base)':''}${far?', turned too far to swap':''}`,el.classList.contains('on'));
     el.onclick=()=>{if(far)return;
       clearCards();
       const c=choice[i]||={};
@@ -804,7 +917,7 @@ function showOptions(i){
 }
 $('files').onchange=async e=>{
   const files=[...e.target.files];
-  if(files.length<2||files.length>3){status('Please choose 2 or 3 photos.');return}
+  if(files.length<2||files.length>4){status('Please choose 2 to 4 photos.');return}
   cropBox=null;setCropping(false);$('cropnote').hidden=true;
   $('controls').hidden=true;$('suggestions').hidden=true;$('mix').innerHTML='';$('strip').innerHTML='';$('detail').textContent='';
   try{
@@ -823,6 +936,7 @@ $('files').onchange=async e=>{
     photos.forEach((p,i)=>{const b=document.createElement('button');b.textContent=`Photo ${i+1} (${p.faces.length} faces)`;
       b.disabled=!p.faces.length;b.onclick=()=>{clearCards();setBase(i)};$('bases').append(b)});
     $('controls').hidden=false;
+    notePeakEyes();
     await showSuggestions();
     status('Pick a suggested mix, or click a face in the photo to make your own swaps.');showScore();
   }catch(err){
@@ -839,6 +953,7 @@ $('view').onclick=e=>{
   const i=faces.findIndex(f=>{const b=f[base];return x>b.x&&x<b.x+b.w&&y>b.y&&y<b.y+b.h});
   if(i>=0){showOptions(i);$('mix').scrollIntoView({block:'nearest',behavior:'smooth'})}
 };
+$('joins').onclick=e=>{showJoins=!showJoins;e.target.classList.toggle('on',showJoins);e.target.setAttribute('aria-pressed',showJoins);draw()};
 $('boxes').onclick=e=>{showBoxes=!showBoxes;e.target.classList.toggle('on',showBoxes);draw()};
 $('orig').onpointerdown=()=>{peek=true;draw()};
 $('orig').onpointerup=$('orig').onpointerleave=()=>{if(peek){peek=false;draw()}};
