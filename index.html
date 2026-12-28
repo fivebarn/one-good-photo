@@ -37,6 +37,7 @@ input[type=range]{accent-color:var(--accent);vertical-align:middle;margin-left:v
 #strip{display:flex;gap:var(--s3);flex-wrap:wrap;margin-bottom:var(--s3)}
 .opt{background:#fff;border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s1);box-shadow:var(--lift);cursor:pointer;text-align:center;font-size:13px}
 .opt.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}.opt canvas{display:block;width:230px;border-radius:var(--s2)}
+.card:focus-visible,.opt:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .tag{border-top:4px solid;padding-top:var(--s1);margin-top:var(--s1)}.warn{color:#9a4a00}
 #suggest{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:var(--s3);margin:var(--s3) 0 var(--s2);align-items:flex-start}
 .card{background:#fff;border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s2);min-width:0;font-size:13px;box-shadow:var(--lift);cursor:pointer}
@@ -62,14 +63,14 @@ h3{font-size:15px;font-weight:600;margin:var(--s5) 0 var(--s1);border-top:1px so
 <p class="tagline">A few tries, one good photo. Your photos never leave your device.</p>
 <details open><summary><h2>How it works</h2></summary>
 <ol>
-<li>Choose 2–3 photos of the same group, taken seconds apart.</li>
+<li>Choose 2–4 photos of the same group, taken seconds apart.</li>
 <li>Pick one of the suggested mixes.</li>
 <li>Make your own swaps if you like, then download your mix.</li>
 </ol>
 <p class="muted">Your photos stay in this browser tab. The internet is used only to download the face detector.</p></details>
 
 <details open><summary><h2>1. Your photos</h2></summary>
-<label>Choose 2–3 photos: <input id="files" type="file" accept="image/*" multiple></label>
+<label>Choose 2–4 photos: <input id="files" type="file" accept="image/*" multiple></label>
 <p id="status" role="status"></p></details>
 
 <details id="suggestions" hidden open><summary><h2>2. Suggested mixes</h2></summary>
@@ -83,7 +84,7 @@ h3{font-size:15px;font-weight:600;margin:var(--s5) 0 var(--s1);border-top:1px so
 <p class="row" id="bases"></p>
 
 <h3>Step 2: Click a face to swap its features</h3>
-<p class="row"><span>Toggles:</span><button id="boxes" class="on">Boxes &amp; labels</button><button id="orig">Hold to see original</button><button id="croptool" aria-pressed="false">Crop</button><button id="joins" aria-pressed="false" title="Red: where the shots differ. Yellow: where each swap's edge was placed. Dashed: the outline it started from.">Show joins</button></p>
+<p class="row"><span>Toggles:</span><button id="orig">Hold to see original</button><button id="boxes" class="on">Boxes &amp; labels</button><button id="joins" aria-pressed="false" title="Red: where the shots differ. Yellow: where each swap's edge was placed. Dashed: the outline it started from.">Show joins</button><button id="croptool" aria-pressed="false">Crop</button></p>
 <p class="row" id="croprow" hidden><span>Crop shape:</span><button data-shape="free">Free</button><button data-shape="1">Square</button><button data-shape="0.8">4:5 portrait</button><button data-shape="0.5625">9:16 story</button><button id="nocrop">Remove crop</button><button id="cropdone" class="primary">Done</button></p>
 <p class="muted" id="cropnote" role="status" hidden></p>
 <div class="stage"><canvas id="view"></canvas><aside id="score"></aside></div>
@@ -95,7 +96,7 @@ h3{font-size:15px;font-weight:600;margin:var(--s5) 0 var(--s1);border-top:1px so
 
 <h3>Step 4: Download your mix</h3>
 <p><button id="save" class="primary">Download mix</button></p></details>
-<footer>by Fivebarn Studio · version 01.02.02</footer>
+<footer>by Fivebarn Studio · version 01.03.00</footer>
 <script type="module">
 const CDN='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL='https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
@@ -509,8 +510,10 @@ function scores(f){
   // Eyes count as shut if the detector says so, or if the eyelids are much closer together than in
   // this person's most open shot (or nearly touching, if they blinked in every shot).
   // A smiling squint still counts as open; only nearly shut eyes are marked down.
-  const gaps=eyeGaps(f),peak=f.peak||gaps;
-  const lids=Math.max(...gaps.map((v,n)=>Math.max(clamp((0.6-v/peak[n])/0.3),clamp((0.17-v)/0.08))));
+  // A broad smile narrows the eyes, so it takes a smaller gap to count as shut. The nearly-touching
+  // check is only for people with no open-eyed shot to compare with, so naturally narrow eyes aren't flagged.
+  const gaps=eyeGaps(f),peak=f.peak||gaps,smile=(g('mouthSmileLeft')+g('mouthSmileRight'))/2;
+  const lids=Math.max(...gaps.map((v,n)=>Math.max(clamp((0.6-0.15*smile-v/peak[n])/0.3),peak[n]<0.18?clamp((0.14-v)/0.08):0)));
   const open=Math.min(clamp((0.7-Math.max(g('eyeBlinkLeft'),g('eyeBlinkRight')))/0.3),1-lids);
   const away=f.dir?Math.acos(clamp(Math.abs(f.dir[2])/Math.hypot(...f.dir)))*180/Math.PI:0;
   return {open,contact:open*clamp(1.3-look)*clamp(1-(away-8)/40),smile:(g('mouthSmileLeft')+g('mouthSmileRight'))/2};
@@ -565,25 +568,37 @@ function suggest(goal){
   });
   return best;
 }
+// Let a clickable card work from the keyboard like a button.
+function pressable(el,label,pressed){
+  el.tabIndex=0;el.setAttribute('role','button');el.setAttribute('aria-label',label);
+  if(pressed!==undefined)el.setAttribute('aria-pressed',pressed);
+  el.onkeydown=e=>{if(e.target===el&&(e.key==='Enter'||e.key===' ')){e.preventDefault();el.click()}};
+}
 const clearCards=()=>[...$('suggest').children].forEach(c=>c.classList.remove('on'));
 // Score a mix from the photo each mouth (smile) and pair of eyes (eye contact) came from.
-function rate(){
-  const people=faces.map((f,i)=>{
-    const c=choice[i]||{},m=c.mouth??c.face??base,e=c.eyes??c.face??base;
-    return {smile:Math.round(scores(f[m]).smile*100),contact:Math.round(scores(f[e]).contact*100),shut:shut(f[e]),m,e,i,counted:common.has(f[base])};
+// Each person as found in every photo, lined up with the faces of base photo b.
+function groupFor(b){
+  const others=photos.map((p,i)=>i===b?null:match(photos[b].faces,p.faces));
+  return photos[b].faces.map((f,i)=>photos.map((p,j)=>j===b?f:others[j][i]));
+}
+// Score a mix without drawing it: base photo b, swaps ch, people fs (from groupFor).
+function rate(b=base,ch=choice,fs=faces){
+  const people=fs.map((f,i)=>{
+    const c=ch[i]||{},m=c.mouth??c.face??b,e=c.eyes??c.face??b;
+    return {smile:Math.round(scores(f[m]).smile*100),contact:Math.round(scores(f[e]).contact*100),shut:shut(f[e]),m,e,i,counted:common.has(f[b])};
   });
   const scored=people.filter(p=>p.counted),n=Math.max(1,scored.length);
   const avg=k=>Math.round(scored.reduce((t,p)=>t+p[k],0)/n);
   const smile=avg('smile'),contact=avg('contact'),blinks=people.filter(p=>p.shut).map(p=>p.i+1);
   const mean=Math.round(scored.reduce((t,p)=>t+p.smile+p.contact,0)/(2*n));
-  return {people,smile,contact,blinks,total:Math.max(0,mean-BLINK_SHOWN*scored.filter(p=>p.shut).length)};
+  return {b,ch,fs,people,smile,contact,blinks,total:Math.max(0,mean-BLINK_SHOWN*scored.filter(p=>p.shut).length)};
 }
 const table=r=>'<table><tr><th>Person</th><th>Swaps</th><th class="num">Smile</th><th class="num">Eye contact</th></tr>'+r.people.map(p=>
-  `<tr><td>${p.i+1}</td><td>${changes(p.i).slice(1).map(l=>`<div>${l.text}</div>`).join('')}</td>`+
+  `<tr><td>${p.i+1}</td><td>${changes(p.i,r.ch,r.fs,r.b).slice(1).map(l=>`<div>${l.text}</div>`).join('')}</td>`+
   `<td class="num">${p.counted?p.smile:'not scored'}</td><td class="num">${p.counted?p.contact:'not scored'}</td></tr>`).join('')+'</table>';
 let topScore=null;
 function showScore(){
-  const r=rate(),kept=choice;choice={};const plain=rate();choice=kept;
+  const r=rate(),plain=rate(base,{});
   const d=topScore===null?0:r.total-topScore;
   const who=selected===null?null:r.people[selected];
   $('score').innerHTML=`<div class="muted">Your mix score</div><div class="big">${r.total}<small>/100</small></div>
@@ -613,7 +628,8 @@ function thumbnail(){
 // File names start with the local date, e.g. 2026-12-26_custom_mix.jpg
 const fileName=kind=>{const d=new Date(),two=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${two(d.getMonth()+1)}-${two(d.getDate())}_${kind}.jpg`};
 function download(canvas,name){
-  canvas.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;a.click()},'image/jpeg',0.95);
+  canvas.toBlob(b=>{const a=document.createElement('a'),url=URL.createObjectURL(b);a.href=url;a.download=name;a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),30000)},'image/jpeg',0.95);
 }
 function saveMix(mix,name){
   const keep={base,choice,selected};
@@ -635,9 +651,10 @@ async function showSuggestions(){
     if(unique.has(key))unique.get(key).names.push(goal.name);else unique.set(key,{mix,names:[goal.name]});
   }
   const ranked=[...unique.values()];
-  for(const item of ranked){apply(item.mix);item.r=rate();item.plain=(choice={},rate())}
+  for(const item of ranked){const {base:b,picks}=item.mix,fs=groupFor(b);item.r=rate(b,picks,fs);item.plain=rate(b,{},fs)}
   topScore=ranked[0].r.total;
-  for(const [rank,{mix,names,r,plain}] of ranked.entries()){
+  // build the cards last to first, so the top mix is the one left drawn below
+  for(const [rank,{mix,names,r,plain}] of [...ranked.entries()].reverse()){
     status('Preparing suggested mixes…');await tick();
     apply(mix);
     const n=Object.values(mix.picks).reduce((t,c)=>t+Object.keys(c).length,0);
@@ -649,7 +666,7 @@ async function showSuggestions(){
     // one crop around all the faces; clicking the card loads the full photo below
     const group=thumbnail();
     el.querySelector('.why').before(group);
-    el.title='Click to open this mix below';
+    el.title='Click to open this mix below';pressable(el,`Open mix ${rank+1}, score ${r.total}`);
     el.onclick=()=>{apply(mix);[...box.children].forEach(c=>c.classList.toggle('on',c===el));
       $('controls').open=true;draw();$('controls').scrollIntoView({behavior:'smooth'})};
     el.querySelector('.why').onclick=e=>e.stopPropagation();
@@ -657,9 +674,9 @@ async function showSuggestions(){
     save.innerHTML='<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v8M4.5 7L8 10.5 11.5 7M3 14h10"/></svg>';
     save.onclick=e=>{e.stopPropagation();saveMix(mix,fileName(`suggested_mix_${rank+1}`))};
     el.querySelector('.score').append(' ',save);
-    box.append(el);
+    box.prepend(el);
   }
-  apply(ranked[0].mix);box.firstChild.classList.add('on');
+  box.firstChild.classList.add('on');
 }
 let common=new Set();
 function findCommon(){
@@ -674,8 +691,7 @@ function findCommon(){
 function setBase(b){
   if(cropBox&&(cropBox.x+cropBox.w>photos[b].img.width||cropBox.y+cropBox.h>photos[b].img.height))cropBox=null;
   base=b;choice={};selected=null;$('hint').hidden=false;$('softrow').hidden=true;$('mix').innerHTML='';$('strip').innerHTML='';$('detail').textContent='';
-  const others=photos.map((p,i)=>i===b?null:match(photos[b].faces,p.faces));
-  faces=photos[b].faces.map((f,i)=>photos.map((p,j)=>j===b?f:others[j][i]));
+  faces=groupFor(b);
   [...$('bases').children].forEach((el,i)=>el.classList.toggle('on',i===b));
   compose();
 }
@@ -815,13 +831,14 @@ function draw(){
   }
   drawCrop(c,v,k);
 }
-function changes(i){
-  const picks=choice[i]||{},out=[];
+function changes(i,ch=choice,fs=faces,b=base){
+  const picks=ch[i]||{},out=[];
   for(const [k,name] of Object.entries(NAMES))
     if(picks[k]!==undefined)out.push({text:`${name}: Photo ${picks[k]+1}`,from:picks[k]});
-  return [{text:`Person ${i+1}${common.has(faces[i][base])?'':' (not scored)'}`},...(out.length?out:[{text:'No swaps'}])];
+  return [{text:`Person ${i+1}${common.has(fs[i][b])?'':' (not scored)'}`},...(out.length?out:[{text:'No swaps'}])];
 }
-const COLORS=['#ff8a00','#b455ff','#00c2a8'];
+// one colour per photo (up to 4)
+const COLORS=['#ff8a00','#b455ff','#00c2a8','#ff4f9a'];
 function crop(img,box,out=460){
   const c=mk(out,Math.round(out*box.h/box.w));
   c.getContext('2d').drawImage(img,box.x,box.y,box.w,box.h,0,0,c.width,c.height);
@@ -882,9 +899,10 @@ function showOptions(i){
     const deg=j===base?0:turn(faces[i][base],f),far=deg>(mode==='face'?20:30),{risk,why}=fit(faces[i][base],f);
     if(far)note='<div class="warn">turned too far to swap.<br>Try it as base photo</div>';
     else if(risk>=0.35)note=`<div class="warn">may look off: ${why.join(', ')||'small differences add up'}</div>`;
-    if(far)el.style.opacity=.5;
+    if(far){el.style.opacity=.5;el.setAttribute('aria-disabled','true')}
     el.innerHTML=`<div class="tag" style="border-color:${COLORS[j]}"><b>Photo ${j+1}</b>${j===base?' (base)':''}</div><div>${label(f)}</div>${note}`;
     el.prepend(crop(photos[j].img,partBox(mode,f)));
+    pressable(el,`${NAMES[mode]} from photo ${j+1}${j===base?' (base)':''}${far?', turned too far to swap':''}`,el.classList.contains('on'));
     el.onclick=()=>{if(far)return;
       clearCards();
       const c=choice[i]||={};
@@ -899,7 +917,7 @@ function showOptions(i){
 }
 $('files').onchange=async e=>{
   const files=[...e.target.files];
-  if(files.length<2||files.length>3){status('Please choose 2 or 3 photos.');return}
+  if(files.length<2||files.length>4){status('Please choose 2 to 4 photos.');return}
   cropBox=null;setCropping(false);$('cropnote').hidden=true;
   $('controls').hidden=true;$('suggestions').hidden=true;$('mix').innerHTML='';$('strip').innerHTML='';$('detail').textContent='';
   try{

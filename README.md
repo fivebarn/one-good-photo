@@ -1,6 +1,6 @@
 # One Good Photo
 
-A few tries, one good photo. Take 2–3 shots of a group, then borrow the best eyes, mouth or face for each person and download the result.
+A few tries, one good photo. Take 2–4 shots of a group, then borrow the best eyes, mouth or face for each person and download the result.
 
 ## Your photos stay private
 
@@ -10,7 +10,7 @@ A few tries, one good photo. Take 2–3 shots of a group, then borrow the best e
 
 ## How to use it
 
-1. Open the page and choose 2–3 photos of the same group, taken seconds apart.
+1. Open the page and choose 2–4 photos of the same group, taken seconds apart.
 2. Pick a suggested mix, or click a face and swap features yourself.
 3. Crop if you like, then download.
 
